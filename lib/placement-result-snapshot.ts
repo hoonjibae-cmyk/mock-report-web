@@ -34,9 +34,9 @@ export async function readPlacementSnapshot(id:string){
 // write, not only later when the placement request pointer is refreshed.
 export async function freezePlacementReportImage(reportId:string){
  const db=getSupabaseAdmin();
- const request=await db.from('placement_requests').select('image_token,preferred_schedule,notification_state').eq('report_id',reportId).maybeSingle();
+ const request=await db.from('placement_requests').select('image_token,preferred_schedule,notification_state,notification_batch_id').eq('report_id',reportId).maybeSingle();
  if(request.error)throw Error('기존 반배정 이미지 보관 상태를 확인하지 못했습니다.');
- if(!request.data||!['sent','sending','uncertain'].includes(request.data.notification_state))return;
+ if(!request.data||request.data.notification_batch_id||!['sent','sending','uncertain'].includes(request.data.notification_state))return;
  const report=await db.from('student_reports').select('report_data').eq('id',reportId).single();
  if(report.error||!isGenericReport(report.data?.report_data))throw Error('기존 반배정 성적표를 보관하지 못했습니다.');
  await registerPlacementSnapshot(request.data.image_token,reportId,report.data.report_data,request.data.preferred_schedule,true);
