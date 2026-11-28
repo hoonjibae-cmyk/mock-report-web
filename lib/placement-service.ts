@@ -1,5 +1,7 @@
+import {placementBatchGroups} from './placement-batch';
+import {notifyPlacementBatch} from './placement-batch-service';
 import {placementStudentContext} from '@/lib/placement-student-context';
-import {registerPlacementSnapshot} from '@/lib/placement-result-snapshot';
+import {placementResultFingerprint,registerPlacementSnapshot} from '@/lib/placement-result-snapshot';
 import {loadPlacementReportFeedback,type PlacementReportFeedback} from '@/lib/placement-report-feedback';
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {getSupabaseAdmin} from '@/lib/supabase-admin';
@@ -10,7 +12,7 @@ import {deliverToClassfit} from '@/lib/classfit-delivery';
 import {classfitDestinationUrl} from '@/lib/classfit-destination';
 
 export const PLACEMENT_CHANNEL='C06PAG818TZ';
-type PlacementRequest={requested_by:string;report_id:string;exam_id:string;student_key:string;grade:string;preferred_schedule:string;workspace_id:string|null;notification_state:string;image_token:string;requested_at:string};
+type PlacementRequest={notification_batch_id?:string|null;notification_reason?:string|null;requested_by:string;report_id:string;exam_id:string;student_key:string;grade:string;preferred_schedule:string;workspace_id:string|null;notification_state:string;image_token:string;requested_at:string};
 type Member={studentId:string;classId:string;excluded?:boolean};
 type PlacementStudent={id:string;cardNo:string;reportId?:string;reportWorkspaceId?:string;examId?:string;removed?:boolean;registryStatus?:string;examOnly?:boolean;regularEnrolled?:boolean};
 type PlacementWorkspace={id:string;state:{students:PlacementStudent[];memberships:Member[];waitlist?:Member[];classes:Array<{id:string;name:string;schedule?:string;archived?:boolean}>}};
@@ -40,7 +42,7 @@ async function notifyRequest(row:PlacementRequest,name:string){
     const target=workspace.data.state.students?.find((s:{reportId?:string;removed?:boolean})=>s.reportId===row.report_id&&!s.removed);
     const context=placementStudentContext({school:currentReport.data.school||currentReport.data.report_data.student.school,sourceGrade:currentReport.data.grade||row.grade,targetGrade:target?.grade,workspaceTitle:workspace.data.title,requestedAt:row.requested_at});
     submitted=true;
-    const response=await fetch(`${(process.env.HR_API_URL??'').replace(/\/$/,'')}/api/slack/notify`,{method:'POST',headers:{'content-type':'application/json','x-app':'omr-report','x-api-key':process.env.HR_API_KEY??''},body:JSON.stringify({placementRequest:{requestId:row.image_token,resultId:snapshot.id,requestedAt:row.requested_at,studentName:name,requestedBy:row.requested_by,responsibleEmpNo},channel:PLACEMENT_CHANNEL,text:`반배정 요청 · ${name}${context?` · ${context}`:''}\n선호 요일: ${row.preferred_schedule}\n${classfitUrl}`,imageUrl:summaryUrl(snapshot.id),imageAlt:`${name} 반배치고사 성적 요약 · 선호 요일 ${row.preferred_schedule}`}),signal:AbortSignal.timeout(25000)});
+    const response=await fetch(`${(process.env.HR_API_URL??'').replace(/\/$/,'')}/api/slack/notify`,{method:'POST',headers:{'content-type':'application/json','x-app':'omr-report','x-api-key':process.env.HR_API_KEY??''},body:JSON.stringify({placementRequest:{requestId:row.image_token,resultId:snapshot.id,requestedAt:row.requested_at,studentName:name,requestedBy:row.requested_by,responsibleEmpNo},channel:PLACEMENT_CHANNEL,text:`${row.notification_reason==='묶음 요청 이후 재시험 결과'?'재시험 결과 · 반배정 요청':'반배정 요청'} · ${name}${context?` · ${context}`:''}\n선호 요일: ${row.preferred_schedule}\n${classfitUrl}`,imageUrl:summaryUrl(snapshot.id),imageAlt:`${name} 반배치고사 성적 요약 · 선호 요일 ${row.preferred_schedule}`}),signal:AbortSignal.timeout(25000)});
     const result=await response.json().catch(()=>null);
     if(result?.delivered===true&&result.imageIncluded===true){state='sent';reason='';}
     else if(result?.delivered===false||response.status===400||response.status===401||response.status===403){state='error';reason=result?.error??'슬랙 알림 서비스 설정을 확인해 주세요.';}
@@ -51,7 +53,7 @@ async function notifyRequest(row:PlacementRequest,name:string){
 }
 export async function requestPlacement(rows:Array<{id:string;key:string;data:GenericReportData;grade?:string;preferredSchedule?:unknown}>,actor:string){
   const client=getSupabaseAdmin(),directory=await lookupStudents(rows.map(r=>r.key));
-  const savedRows:Array<{saved:PlacementRequest;name:string;decision:string}>=[];
+  const savedRows:Array<{saved:PlacementRequest;name:string;decision:string;batchEligible:boolean}>=[];
   for(const row of rows){
     const student=directory.students.get(row.key),decision=directory.error?'hold':notificationDecision(student);
     const grade=placementGrade(row.grade??student?.grade??'',student?.schoolLevel??'');
@@ -62,10 +64,16 @@ export async function requestPlacement(rows:Array<{id:string;key:string;data:Gen
     if(!saved){const {data,error}=await client.from('placement_requests').upsert({report_id:row.id,exam_id:row.data.examId,student_key:row.key,grade,preferred_schedule:schedule,requested_by:actor,notification_state:decision==='send'?'pending':decision==='skip'?'skipped':'blocked',notification_reason:decision==='hold'?'Student Card의 재원 여부 확인이 필요합니다.':null},{onConflict:'exam_id,student_key',ignoreDuplicates:true}).select('*').maybeSingle();if(error)throw Error('반배정 요청을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.');saved=data as PlacementRequest|null;created=!!saved;
       if(!saved){const current=await client.from('placement_requests').select('*').eq('exam_id',row.data.examId).eq('student_key',row.key).single();if(current.error)throw Error('반배정 요청 상태를 확인하지 못했습니다.');saved=current.data as PlacementRequest;}
     }
+    const previouslyDelivered=['sent','sending','uncertain'].includes(saved.notification_state);
     let newResultPending=false;
-    if(!created&&decision==='send'){
+    let batchChanged=false;
+    if(!created&&saved.notification_batch_id&&saved.notification_state==='sent'){
+      const batch=await client.from('placement_notification_batches').select('result_fingerprints').eq('id',saved.notification_batch_id).single();if(batch.error)throw Error('묶음 요청 원본을 확인하지 못했습니다.');
+      batchChanged=batch.data.result_fingerprints?.[saved.report_id]!==placementResultFingerprint(saved.image_token,row.id,row.data,schedule);
+    }
+    if(!created&&decision==='send'&&(!saved.notification_batch_id||batchChanged)){
       // Freeze the prior delivered image BEFORE changing its report pointer.
-      if(['sent','sending','uncertain'].includes(saved.notification_state)){
+      if(!saved.notification_batch_id&&['sent','sending','uncertain'].includes(saved.notification_state)){
         const previous=await client.from('student_reports').select('report_data').eq('id',saved.report_id).maybeSingle();
         if(previous.error)throw Error('기존 성적표 보관 상태를 확인하지 못했습니다.');
         if(isGenericReport(previous.data?.report_data))await registerPlacementSnapshot(saved.image_token,saved.report_id,previous.data.report_data,saved.preferred_schedule,true);
@@ -73,18 +81,26 @@ export async function requestPlacement(rows:Array<{id:string;key:string;data:Gen
       const current=await registerPlacementSnapshot(saved.image_token,row.id,row.data,schedule);
       newResultPending=current.state==='pending'||current.state==='error';
     }
-    if(!created){const patch:Record<string,unknown>={report_id:row.id,grade,preferred_schedule:schedule};if(['blocked','skipped','error','pending'].includes(saved.notification_state)||saved.notification_state==='sent'&&newResultPending){patch.notification_state=decision==='send'?'pending':decision==='skip'?'skipped':'blocked';patch.notification_reason=decision==='hold'?'Student Card의 재원 여부 확인이 필요합니다.':null;}
+    if(!created){const patch:Record<string,unknown>={report_id:row.id,grade,preferred_schedule:schedule};if(batchChanged){patch.notification_batch_id=null;patch.notification_reason='묶음 요청 이후 재시험 결과';}if(['blocked','skipped','error','pending'].includes(saved.notification_state)||saved.notification_state==='sent'&&newResultPending){patch.notification_state=decision==='send'?'pending':decision==='skip'?'skipped':'blocked';patch.notification_reason=decision==='hold'?'Student Card의 재원 여부 확인이 필요합니다.':null;}
+      if(batchChanged&&decision==='send')patch.notification_reason='묶음 요청 이후 재시험 결과';
       const {data,error}=await client.from('placement_requests').update(patch).eq('report_id',saved.report_id).eq('notification_state',saved.notification_state).select('*').maybeSingle();if(error)throw Error('반배정 요청을 갱신하지 못했습니다.');
       if(data)saved=data as PlacementRequest;else{const current=await client.from('placement_requests').select('*').eq('exam_id',row.data.examId).eq('student_key',row.key).single();if(current.error)throw Error('반배정 요청 상태를 확인하지 못했습니다.');saved=current.data as PlacementRequest;}
     }
-    savedRows.push({saved,name:row.data.student.name,decision});
+    savedRows.push({saved,name:row.data.student.name,decision,batchEligible:decision==='send'&&!saved.notification_batch_id&&!batchChanged&&!previouslyDelivered&&['pending','error','blocked'].includes(saved.notification_state)});
+  }
+  for(const ids of placementBatchGroups(savedRows.map(r=>({reportId:r.saved.report_id,examId:r.saved.exam_id,eligible:r.batchEligible})))){
+    const grouped=await client.rpc('placement_create_notification_batch',{p_report_ids:ids,p_actor:actor});if(grouped.error)throw Error('묶음 반배정 요청을 저장하지 못했습니다. 저장된 학생 요청은 재시도할 수 있습니다.');
+    if(grouped.data)for(const r of savedRows)if(ids.includes(r.saved.report_id))r.saved.notification_batch_id=grouped.data;
   }
   // Persist ClassFit first: following the Slack link must immediately show the request.
   await deliverToClassfit(savedRows.map(r=>r.saved.report_id));
   const results=[];let immediate=0;
+  const batchResults=new Map<string,string>();
+  for(const id of [...new Set(savedRows.map(r=>r.saved.notification_batch_id).filter((id):id is string=>!!id))].slice(0,1)){batchResults.set(id,(await notifyPlacementBatch(id,placementResponsibleEmployee)).state);}
+
   for(const {saved,name,decision} of savedRows){
-    const sendNow=decision==='send'&&immediate===0&&['pending','error'].includes(saved.notification_state);if(sendNow)immediate++;
-    const notification=sendNow?await notifyRequest(saved,name):{state:saved.notification_state};
+    const sendNow=!saved.notification_batch_id&&decision==='send'&&immediate===0&&['pending','error'].includes(saved.notification_state);if(sendNow)immediate++;
+    const notification=saved.notification_batch_id?{state:batchResults.get(saved.notification_batch_id)??saved.notification_state}:sendNow?await notifyRequest(saved,name):{state:saved.notification_state};
     results.push({reportId:saved.report_id,studentKey:saved.student_key,name,preferredSchedule:saved.preferred_schedule,notification:notification.state,reason:'reason' in notification?notification.reason:undefined});
   }
   return results;
@@ -95,10 +111,16 @@ export async function dispatchPlacementNotifications(){
   const backlog=await client.from('placement_requests').select('report_id,exams!inner(omr_config)').is('workspace_id',null).not('exams.omr_config->>classfit_workspace_id','is',null).order('requested_at').limit(100);
   if(backlog.error)throw Error('유쌤 반편성 자동 반영 대기를 확인하지 못했습니다.');
   if(backlog.data?.length)await deliverToClassfit(backlog.data.map(r=>r.report_id));
+  const staleBatches=await client.from('placement_notification_batches').update({state:'uncertain',reason:'발송 처리가 중단되었습니다. 중복 발송을 피하려면 채널을 확인해 주세요.'}).eq('state','sending').lt('notification_at',retryBefore);if(staleBatches.error)throw Error('묶음 알림 상태를 확인하지 못했습니다.');
+  const batches=await client.from('placement_notification_batches').select('id').in('state',['pending','error','blocked']).or(`notification_at.is.null,notification_at.lt.${retryBefore}`).order('created_at').limit(1);if(batches.error)throw Error('묶음 알림 대기를 확인하지 못했습니다.');
+  // Keep each cron within its 90 second budget. Pending individuals follow next minute.
+  if(batches.data?.length){const result=await notifyPlacementBatch(batches.data[0].id,placementResponsibleEmployee);return {checked:1,sent:result.state==='sent'?1:0,batch:true};}
+  const completedBatches=await client.from('placement_notification_batches').select('id,placement_requests!inner(report_id)').eq('state','sent').in('placement_requests.notification_state',['pending','error','blocked','uncertain']).order('created_at',{ascending:false}).limit(3);if(completedBatches.error)throw Error('묶음 알림 저장 상태를 확인하지 못했습니다.');
+  for(const batch of completedBatches.data??[])await notifyPlacementBatch(batch.id,placementResponsibleEmployee);
   // 중간에 실행이 끊긴 요청은 실제 전송 여부를 알 수 없다. 재전송 대신 확인 대상으로 남긴다.
   const stale=await client.from('placement_requests').update({notification_state:'uncertain',notification_reason:'알림 처리가 중단되었습니다. 중복 전송을 피하려면 슬랙 채널을 확인해 주세요.'}).eq('notification_state','sending').lt('notification_at',retryBefore);
   if(stale.error)throw Error('반배정 알림 처리 상태를 확인하지 못했습니다.');
-  const {data:rows,error}=await client.from('placement_requests').select('*').in('notification_state',['pending','error','blocked']).or(`notification_at.is.null,notification_at.lt.${retryBefore}`).order('requested_at').limit(20);if(error)throw Error('반배정 알림 대기를 불러오지 못했습니다.');
+  const {data:rows,error}=await client.from('placement_requests').select('*').is('notification_batch_id',null).in('notification_state',['pending','error','blocked']).or(`notification_at.is.null,notification_at.lt.${retryBefore}`).order('requested_at').limit(20);if(error)throw Error('반배정 알림 대기를 불러오지 못했습니다.');
   if(!rows?.length)return {checked:0,sent:0};
   const directory=await lookupStudents(rows.map(r=>r.student_key));if(directory.error||!directory.configured)return {checked:rows.length,sent:0,held:true};
   let checked=0,sent=0;const deadline=Date.now()+55000;
