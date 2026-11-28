@@ -1,11 +1,16 @@
 "use client";
 import {
   ENROLLMENTS,
+  PLACEMENT_GRADES,
   PREFERRED_SCHEDULES,
+  autoMatchCandidate,
   enrollmentOf,
   isNewStudentScan,
+  mergeNewcomerCandidates,
+  newcomerIdKind,
   placementGrade,
   type Enrollment,
+  type NewcomerVia,
 } from "@/lib/placement-policy";
 import {
   enrollmentRead,
@@ -49,7 +54,12 @@ interface DirectoryInfo {
   teacher?: string;
   className?: string;
   status?: string;
+  /** 정규 등록 학생인가 — 응시생으로만 올라 있는 신규생은 false. 모르면 없다 */
+  regularEnrolled?: boolean | null;
 }
+
+/** 신규생 후보 — 수험번호로 찾았는지, 전화번호 뒤 4자리로 찾았는지도 들고 다닌다 */
+type Candidate = DirectoryInfo & { via: NewcomerVia };
 
 interface Props {
   exam: OmrExam | null;
@@ -85,7 +95,6 @@ interface Draft {
 const EMPTY_DRAFT: Draft = { grade:"",preferredSchedule:"",name: "", school: "", phone: "", teacher: "", className: "" };
 
 /** 반배치고사 학년 보기 — lib/placement-policy의 placementGrade가 받아들이는 값과 같다 */
-const PLACEMENT_GRADES = ["초6", "중1", "중2", "중3", "고1", "고2", "고3"];
 
 export default function OmrReportBuilder({
   exam,
@@ -138,9 +147,10 @@ export default function OmrReportBuilder({
   const isPlacement=exam?.examType==='placement';
   const [placementReports,setPlacementReports]=useState<Array<{reportId:string;name:string;preferredSchedule:string;notification:string;classes:Array<{id:string;name:string;url:string}>}>>([]);
   const [rereading, setRereading] = useState(false);
-  // 신규생(반배치고사) — 답안지의 전화번호 뒤 4자리로 응시반에서 찾은 후보 {답안지ID: 후보들}.
+  // 신규생(반배치고사) — 수험번호 칸의 숫자로 찾은 후보 {답안지ID: 후보들}. 전화번호 뒤 4자리로
+  // 응시반에서 찾은 학생과 학생 관리 프로그램에 그 수험번호로 등록된 학생을 합친 목록이다.
   // 아직 안 찾아본 답안지는 키가 없다.
-  const [candidates, setCandidates] = useState<Record<string, DirectoryInfo[]>>({});
+  const [candidates, setCandidates] = useState<Record<string, Candidate[]>>({});
   // 재원 구분·학생 맞추기를 저장하는 중인 답안지
   const [matching, setMatching] = useState<string | null>(null);
   const isMock = exam?.examType === "mock";
@@ -173,20 +183,28 @@ export default function OmrReportBuilder({
   /**
    * 검수 완료된 답안지의 학생 정보를 학생 관리 프로그램에서 가져와 채운다.
    *
-   * 재원생은 수험번호(출결번호)로 찾는다. 반배치고사 신규생은 수험번호가 없어 답안지에
-   * 전화번호 뒤 4자리를 썼으므로, 그 번호로 **지금 응시반인 학생**을 찾는다. 후보가
-   * 하나면 바로 맞추고, 여럿이면(형제) 선생님이 고른다. 이미 맞춰 둔 신규생은 그
-   * 열쇠(카드번호 또는 sc<학생ID>)로 다시 찾는다.
+   * 재원생은 수험번호(출결번호)로 찾는다. 반배치고사 신규생은 보통 수험번호가 없어 답안지에
+   * 전화번호 뒤 4자리를 썼으므로, 그 번호로 **지금 응시반인 학생**을 찾는다. 학생 관리
+   * 프로그램(아카)에 수험번호를 미리 만들어 둔 신규생은 그 번호(4자리 또는 5자리)를 쓰기도
+   * 하므로 수험번호로도 함께 찾는다. 확실한 후보 하나면 바로 맞추고, 여럿이거나 수험번호만
+   * 같은 재원생이면 선생님이 고른다. 이미 맞춰 둔 신규생은 그 열쇠(카드번호 또는 sc<학생ID>)로
+   * 다시 찾는다.
    */
   async function loadStudents() {
     const pendingNewcomers = reviewed.filter(
       (scan) => isPlacement && isNewStudentScan(scan) && !(scan.studentKey ?? "").trim(),
     );
-    const numbers = reviewed
-      .filter((scan) => !pendingNewcomers.includes(scan))
-      .map((scan) => scanKey(scan))
-      .filter((v): v is string => Boolean(v));
-    const suffixes = pendingNewcomers.map((scan) => scan.studentId ?? "").filter((v) => /^\d{4}$/.test(v));
+    const idOf = (scan: OmrScan) => (scan.studentId ?? "").trim();
+    // 신규생도 수험번호 칸의 숫자로 학생 관리 프로그램에 물어본다 — 4자리는 전화번호일 수도 있어 양쪽으로
+    const newcomerNumbers = pendingNewcomers.filter((scan) => newcomerIdKind(scan.studentId) !== null).map(idOf);
+    const numbers = [
+      ...reviewed
+        .filter((scan) => !pendingNewcomers.includes(scan))
+        .map((scan) => scanKey(scan))
+        .filter((v): v is string => Boolean(v)),
+      ...newcomerNumbers,
+    ];
+    const suffixes = pendingNewcomers.filter((scan) => newcomerIdKind(scan.studentId) === "phone").map(idOf);
     if (numbers.length === 0 && suffixes.length === 0) return;
     setDirectoryLoading(true);
     setError("");
@@ -225,32 +243,43 @@ export default function OmrReportBuilder({
         return next;
       });
 
-      // 신규생 — 전화번호 뒤 4자리의 후보. 하나뿐이면 그 학생으로 맞춘다.
-      const nextCandidates: Record<string, DirectoryInfo[]> = {};
-      let auto = 0;
+      // 신규생 — 수험번호로 찾은 학생과 전화번호 뒤 4자리의 후보를 합친다. 확실한 하나면 그 학생으로 맞춘다.
+      const nextCandidates: Record<string, Candidate[]> = {};
+      const sureMatches: Array<[OmrScan, Candidate]> = [];
+      let autoByNumber = 0;
+      let autoByPhone = 0;
       let several = 0;
+      let unsure = 0;
       let none = 0;
       for (const scan of pendingNewcomers) {
-        const list = phoneMatches[scan.studentId ?? ""] ?? [];
+        const id = idOf(scan);
+        const list = mergeNewcomerCandidates(found[id], phoneMatches[id] ?? []);
         nextCandidates[scan.id] = list;
-        if (list.length === 1) auto += 1;
-        else if (list.length > 1) several += 1;
-        else none += 1;
+        const sure = autoMatchCandidate(list);
+        if (sure) {
+          sureMatches.push([scan, sure]);
+          if (sure.via === "number") autoByNumber += 1;
+          else autoByPhone += 1;
+        } else if (list.length === 0) none += 1;
+        else if (list.length === 1) unsure += 1;
+        else several += 1;
       }
       setCandidates((prev) => ({ ...prev, ...nextCandidates }));
-      for (const scan of pendingNewcomers) {
-        const list = nextCandidates[scan.id];
-        if (list.length === 1) await matchNewcomer(scan, list[0]);
-      }
+      for (const [scan, sure] of sureMatches) await matchNewcomer(scan, sure);
 
       const missing: string[] = Array.isArray(data.missing) ? data.missing : [];
-      const missingNumbers = missing.filter((key) => !key.startsWith("sc"));
-      const lostNewcomers = missing.length - missingNumbers.length;
+      const newcomerIds = new Set(newcomerNumbers);
+      // 신규생의 번호는 아래 신규생 줄에서 따로 세므로 '찾지 못한 수험번호'에 다시 적지 않는다
+      const missingNumbers = missing.filter((key) => !key.startsWith("sc") && !newcomerIds.has(key));
+      const lostNewcomers = missing.filter((key) => key.startsWith("sc")).length;
       const parts = [`${filled}명 정보를 불러왔습니다.`];
       if (pendingNewcomers.length > 0) {
+        const auto = autoByNumber + autoByPhone;
         parts.push(
-          `신규생 ${pendingNewcomers.length}명 — 전화번호로 맞춤 ${auto}명` +
+          `신규생 ${pendingNewcomers.length}명 — 맞춤 ${auto}명` +
+            (auto > 0 && autoByNumber > 0 ? `(수험번호 ${autoByNumber} · 전화번호 ${autoByPhone})` : "") +
             (several ? ` · 후보 여럿 ${several}명(아래에서 골라 주세요)` : "") +
+            (unsure ? ` · 확인 필요 ${unsure}명(수험번호만 같은 학생 — 아래에서 맞는지 보고 고르세요)` : "") +
             (none ? ` · 못 찾음 ${none}명` : "") +
             ".",
         );
@@ -328,19 +357,31 @@ export default function OmrReportBuilder({
   }
 
   /** 신규생 칸 아래 한 줄 — 지금 어디까지 왔는지 */
-  function newcomerNote(scan: OmrScan, list: DirectoryInfo[] | undefined, matched: DirectoryInfo | null): string {
-    const digits = scan.studentId ?? "";
+  function newcomerNote(scan: OmrScan, list: Candidate[] | undefined, matched: Candidate | null): string {
+    const digits = (scan.studentId ?? "").trim();
     const key = (scan.studentKey ?? "").trim();
-    if (!/^\d{4}$/.test(digits)) {
-      return `수험번호 칸이 ${digits.length}자리입니다 — 검수 화면에서 전화번호 뒤 4자리로 고쳐 주세요`;
+    const kind = newcomerIdKind(digits);
+    if (!kind) {
+      return `수험번호 칸이 ${digits.length}자리입니다 — 검수 화면에서 전화번호 뒤 4자리나 아카에 만들어 둔 수험번호(4~5자리)로 고쳐 주세요`;
     }
-    if (key && matched) return `전화 뒤 4자리 ${digits} → ${matched.name} (맞춤)`;
+    const how = (via: NewcomerVia) =>
+      via === "number" ? `수험번호 ${digits}` : via === "both" ? `수험번호·전화 뒤 4자리 ${digits}` : `전화 뒤 4자리 ${digits}`;
+    if (key && matched) return `${how(matched.via)} → ${matched.name} (맞춤)`;
     if (key) return `맞춤 — ${draftFor(scan).name.trim() || `열쇠 ${key}`}`;
-    if (!list) return "‘학생 정보 불러오기’를 누르면 전화번호 뒤 4자리로 응시반에서 찾습니다";
-    if (list.length === 0) {
-      return `응시반에서 전화번호 뒤 4자리 ${digits}인 학생을 찾지 못함 — 학생 관리 프로그램에 응시반으로 등록한 뒤 다시 불러오세요`;
+    if (!list) {
+      return kind === "number"
+        ? "‘학생 정보 불러오기’를 누르면 이 수험번호로 학생 관리 프로그램에서 찾습니다"
+        : "‘학생 정보 불러오기’를 누르면 전화번호 뒤 4자리(응시반)와 수험번호 양쪽으로 찾습니다";
     }
-    return list.length === 1 ? "후보 1명 — 위에서 고르세요" : `후보 ${list.length}명(형제 등) — 위에서 고르세요`;
+    if (list.length === 0) {
+      return kind === "number"
+        ? `학생 관리 프로그램에서 수험번호 ${digits}인 학생을 찾지 못함 — 아카에 만들어 둔 수험번호가 맞는지 확인한 뒤 다시 불러오세요`
+        : `응시반에서 전화번호 뒤 4자리 ${digits}인 학생도, 수험번호 ${digits}인 학생도 찾지 못함 — 학생 관리 프로그램에 응시반으로 등록한 뒤 다시 불러오세요`;
+    }
+    if (list.length === 1 && list[0].via === "number") {
+      return "수험번호가 같은 학생이 있지만 재원생(또는 재원 여부 미확인)으로 등록되어 있어 자동으로 맞추지 않았습니다 — 이 학생이 맞으면 위에서 고르세요";
+    }
+    return list.length === 1 ? "후보 1명 — 위에서 고르세요" : `후보 ${list.length}명(형제·번호 겹침) — 위에서 고르세요`;
   }
 
   /** 반배치고사 — 수험번호 칸 아래 재원 구분 토글과 신규생 맞추기 */
@@ -360,7 +401,11 @@ export default function OmrReportBuilder({
               type="button"
               className={current === value ? "on" : ""}
               disabled={busy || !canCreate}
-              title={value === "신규생" ? "수험번호 칸을 전화번호 뒤 4자리로 보고 응시반에서 학생을 찾습니다" : "수험번호(출결번호)로 학생을 찾습니다"}
+              title={
+                value === "신규생"
+                  ? "수험번호 칸을 전화번호 뒤 4자리로 보고 응시반에서 찾고, 아카에 만들어 둔 수험번호(4~5자리)로도 찾습니다"
+                  : "수험번호(출결번호)로 학생을 찾습니다"
+              }
               onClick={() => void chooseEnrollment(scan, value)}
             >
               {value}
@@ -380,7 +425,19 @@ export default function OmrReportBuilder({
                 <option value="">{list.length > 1 ? `학생 선택 (${list.length}명)` : "학생 선택"}</option>
                 {list.map((c) => (
                   <option key={c.reportKey} value={c.reportKey}>
-                    {[c.name, [c.school, c.grade].filter(Boolean).join(" "), c.className].filter(Boolean).join(" · ")}
+                    {[
+                      c.name,
+                      [c.school, c.grade].filter(Boolean).join(" "),
+                      c.className,
+                      // 어떻게 찾았는지 — 수험번호만 같은 재원생은 번호가 겹친 다른 학생일 수 있다
+                      c.via === "number"
+                        ? `수험번호 일치${c.regularEnrolled === false ? "" : " · 재원생 등록"}`
+                        : c.via === "both"
+                          ? "수험번호·전화번호 일치"
+                          : "전화 뒤 4자리 일치",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </option>
                 ))}
               </select>
@@ -872,7 +929,8 @@ export default function OmrReportBuilder({
               <p className="subtle">
                 재원 구분·선호 요일은 답안지 표기를 읽어 채웁니다. 표기가 흐리거나 겹치면 가장 진한 칸을 넣고 칸 아래에
                 안내를 달아 두니 확인해 주세요. <strong>신규생</strong>(재원 구분에 ‘신규생’ 표기)은 수험번호 칸에 쓴 전화번호
-                뒤 4자리로 응시반에서 학생을 찾아 맞춥니다 — 후보가 여럿이면(형제) 골라 주세요. 이 칸들이 생기기 전에 올린
+                뒤 4자리로 응시반에서 찾고, 아카에 수험번호(4~5자리)를 만들어 둔 학생은 그 번호로도 찾아 맞춥니다 — 후보가
+                여럿이거나 수험번호만 같은 재원생이면 맞는지 보고 골라 주세요. 이 칸들이 생기기 전에 올린
                 답안지는 <strong>답안지에서 재원 구분·선호 요일 다시 읽기</strong>로 채울 수 있습니다(수험번호·답안·검수 상태는 그대로).
               </p>
             ) : null}
