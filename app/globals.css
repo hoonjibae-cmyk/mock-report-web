@@ -3060,3 +3060,8 @@ body.report-layout-a4 .placement-report-document{display:block;width:190mm;margi
 .scan-student-name { font-size: 13.5px; font-weight: 800; color: var(--navy-deep); white-space: nowrap; }
 .summary-search { padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 13px; background: #fff; width: 200px; }
 .summary-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(47, 103, 177, .1); }
+
+/* 반배정 요청 학년 — 목록에 없는 학년(초3 등)은 '직접 입력…'을 고르면 아래 칸에 적는다 (v1.68.0) */
+.placement-fields input.grade-manual { padding: 6px 9px; font-size: 13px; font-weight: 600; color: var(--ink); border: 1px solid #cfd8e5; border-radius: 9px; background: #fff; width: 104px; }
+.placement-fields input.grade-manual:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(47,103,177,.1); outline: none; }
+.placement-fields input.grade-manual.invalid { border-color: #c0392b; }

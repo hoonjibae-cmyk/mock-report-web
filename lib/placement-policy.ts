@@ -74,12 +74,20 @@ export function notificationDecision(student:RegistryPlacementStudent|undefined)
   if(student.status!=='재원')return 'skip';
   return student.regularEnrolled?'skip':'send';
 }
-/** 반배정 요청에서 고를 수 있는 학년 — 겨울 반배치고사는 초5(예비 초6)부터 본다 */
+/**
+ * 반배정 요청의 학년 **목록** — 겨울 반배치고사는 초5(예비 초6)부터 본다. 초3처럼 어쩌다 한 번 오는
+ * 학년은 목록에 두지 않고 '직접 입력'으로 적는다(placementGrade 는 초1~고3 을 모두 받는다).
+ */
 export const PLACEMENT_GRADES=['초5','초6','중1','중2','중3','고1','고2','고3'] as const;
+/** 목록에 있는 학년인가 — 아니면 화면이 '직접 입력' 칸으로 보여 준다 */
+export function listedPlacementGrade(grade:string):boolean{return (PLACEMENT_GRADES as readonly string[]).includes(grade.trim());}
+/** 직접 입력 칸의 안내 — placementGrade 가 받는 범위 */
+export const PLACEMENT_GRADE_HINT='초1~초6 · 중1~중3 · 고1~고3 중 하나로 적어 주세요 (예: 초3)';
+/** 학년 표기를 '초3'·'중1' 꼴로 — 못 알아보면 빈 문자열. '예비 초6'·'초등 3'(학교급 따로)도 받는다 */
 export function placementGrade(grade:string,schoolLevel=''):string{
-  const full=grade.normalize('NFKC').match(/초[56]|중[123]|고[123]/)?.[0];if(full)return full;
+  const full=grade.normalize('NFKC').match(/초[1-6]|중[123]|고[123]/)?.[0];if(full)return full;
   const prefix=schoolLevel.startsWith('초')?'초':schoolLevel.startsWith('중')?'중':schoolLevel.startsWith('고')?'고':'';
-  const result=`${prefix}${grade.trim()}`;return /^(초[56]|중[123]|고[123])$/.test(result)?result:'';
+  const result=`${prefix}${grade.trim()}`;return /^(초[1-6]|중[123]|고[123])$/.test(result)?result:'';
 }
 const round=(n:number)=>Math.round(n*10)/10;
 // 평균의 분모는 같은 시험을 본, 현재 배정 반 명단에 남아 있는 학생만이다.

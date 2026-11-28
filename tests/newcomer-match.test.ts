@@ -13,6 +13,7 @@ import test from "node:test";
 import {
   PLACEMENT_GRADES,
   autoMatchCandidate,
+  listedPlacementGrade,
   mergeNewcomerCandidates,
   newcomerIdKind,
   placementGrade,
@@ -57,13 +58,25 @@ test("수험번호만 같은 재원생(또는 재원 여부 모름)은 자동으
   assert.equal(autoMatchCandidate([]), null);
 });
 
-test("학년 — 초5(예비 초6)를 고를 수 있다", () => {
+test("학년 — 목록은 초5(예비 초6)부터, 직접 입력은 초1~고3 을 모두 받는다", () => {
   assert.ok(PLACEMENT_GRADES.includes("초5"));
   assert.equal(PLACEMENT_GRADES[0], "초5");
   assert.equal(placementGrade("5", "초등학교"), "초5");
   assert.equal(placementGrade("초5"), "초5");
   assert.equal(placementGrade("초6"), "초6");
-  // 초4 이하는 반배치고사 대상이 아니다
-  assert.equal(placementGrade("4", "초등학교"), "");
   assert.equal(placementGrade("3", "중학교"), "중3");
+  // 어쩌다 응시한 초3·초4 — 목록에는 없지만 직접 입력하면 넘어간다
+  assert.equal(placementGrade("초3"), "초3");
+  assert.equal(placementGrade(" 3 ", "초등학교"), "초3");
+  assert.equal(placementGrade("4", "초등학교"), "초4");
+  assert.equal(placementGrade("예비 초4"), "초4");
+  // 알아볼 수 없는 표기는 비운다 — 화면이 빨갛게 알린다
+  assert.equal(placementGrade("유치원"), "");
+  assert.equal(placementGrade("7", "초등학교"), "");
+  assert.equal(placementGrade("4", "고등학교"), "");
+  // 목록에 있는지 — 없는 값은 화면이 직접 입력 칸으로 보여 준다
+  assert.ok(listedPlacementGrade("초5"));
+  assert.ok(listedPlacementGrade(" 고1 "));
+  assert.ok(!listedPlacementGrade("초3"));
+  assert.ok(!listedPlacementGrade(""));
 });

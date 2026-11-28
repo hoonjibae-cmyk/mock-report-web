@@ -2,10 +2,12 @@
 import {
   ENROLLMENTS,
   PLACEMENT_GRADES,
+  PLACEMENT_GRADE_HINT,
   PREFERRED_SCHEDULES,
   autoMatchCandidate,
   enrollmentOf,
   isNewStudentScan,
+  listedPlacementGrade,
   mergeNewcomerCandidates,
   newcomerIdKind,
   placementGrade,
@@ -94,7 +96,8 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { grade:"",preferredSchedule:"",name: "", school: "", phone: "", teacher: "", className: "" };
 
-/** 반배치고사 학년 보기 — lib/placement-policy의 placementGrade가 받아들이는 값과 같다 */
+/** 학년 선택의 '직접 입력…' 보기 값 — 초3처럼 목록에 없는 학년은 이걸 고르고 칸에 적는다 */
+const MANUAL_GRADE = "__manual__";
 
 export default function OmrReportBuilder({
   exam,
@@ -125,6 +128,8 @@ export default function OmrReportBuilder({
   // 성적표 생성은 언제나 검수 완료 전원이 대상이다.
   const [studentQuery, setStudentQuery] = useState("");
   const [studentDay, setStudentDay] = useState<string | null>(null);
+  // 학년을 '직접 입력…'으로 적는 중인 답안지 — 목록에 없는 학년(초3 등)이 어쩌다 응시했을 때
+  const [manualGrade, setManualGrade] = useState<Set<string>>(() => new Set());
   const [existingReports, setExistingReports] = useState(0);
   // 이미 살아 있는 성적표가 있는 학생의 수험번호 — 같은 학생은 새로 만들지 않고 갱신한다
   const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set());
@@ -1194,6 +1199,9 @@ export default function OmrReportBuilder({
                     const draft = draftFor(scan);
                     // 반배치고사 — 답안지의 선호 요일 칸을 판독기가 어떻게 읽었는지
                     const read = isPlacement ? scheduleRead(scan) : null;
+                    // 학년 — 목록에 있는 값은 선택으로, 목록에 없는 값(직접 입력한 초3, 학생 관리 프로그램에서 온 초4)은 칸으로
+                    const gradeManual = isPlacement && (manualGrade.has(scan.id) || (draft.grade !== "" && !listedPlacementGrade(draft.grade)));
+                    const gradeNormalized = placementGrade(draft.grade);
                     return (
                       <tr key={scan.id}>
                         <td>
@@ -1241,15 +1249,41 @@ export default function OmrReportBuilder({
                                   <select
                                     aria-label={`${draft.name || scan.studentId} 학년`}
                                     className={draft.grade ? undefined : "missing"}
-                                    value={draft.grade}
+                                    value={gradeManual ? MANUAL_GRADE : draft.grade}
                                     disabled={!canCreate}
-                                    onChange={(e) => setDraft(scan.id, { grade: e.target.value })}
+                                    onChange={(e) => {
+                                      const value = e.target.value;
+                                      if (value === MANUAL_GRADE) {
+                                        // 목록에서 직접 입력으로 — 고른 값은 비우고 칸을 연다
+                                        setManualGrade((prev) => new Set(prev).add(scan.id));
+                                        if (listedPlacementGrade(draft.grade)) setDraft(scan.id, { grade: "" });
+                                        return;
+                                      }
+                                      setManualGrade((prev) => {
+                                        const next = new Set(prev);
+                                        next.delete(scan.id);
+                                        return next;
+                                      });
+                                      setDraft(scan.id, { grade: value });
+                                    }}
                                   >
                                     <option value="">선택</option>
                                     {PLACEMENT_GRADES.map((g) => (
                                       <option key={g}>{g}</option>
                                     ))}
+                                    <option value={MANUAL_GRADE}>직접 입력…</option>
                                   </select>
+                                  {gradeManual ? (
+                                    <input
+                                      aria-label={`${draft.name || scan.studentId} 학년 직접 입력`}
+                                      className={`grade-manual${draft.grade && !gradeNormalized ? " invalid" : ""}`}
+                                      value={draft.grade}
+                                      placeholder="예: 초3"
+                                      disabled={!canCreate}
+                                      title={`${PLACEMENT_GRADE_HINT}. 목록에 없는 학년이 응시했을 때만 씁니다.`}
+                                      onChange={(e) => setDraft(scan.id, { grade: e.target.value })}
+                                    />
+                                  ) : null}
                                 </label>
                                 <label>
                                   <span>선호 요일</span>
@@ -1268,6 +1302,16 @@ export default function OmrReportBuilder({
                                 </label>
                               </div>
                               <p className={`schedule-read ${read.kind}`}>{scheduleReadLabel(read)}</p>
+                              {/* 직접 입력한 학년 — 못 알아보면 빨갛게, 표기만 다르면('초등 3') 어떻게 넘기는지 */}
+                              {gradeManual && draft.grade.trim() ? (
+                                gradeNormalized ? (
+                                  gradeNormalized !== draft.grade.trim() ? (
+                                    <p className="schedule-read read">‘{draft.grade.trim()}’ → {gradeNormalized}(으)로 넘깁니다</p>
+                                  ) : null
+                                ) : (
+                                  <p className="schedule-read unread">{PLACEMENT_GRADE_HINT}</p>
+                                )
+                              ) : null}
                             </td>
                             <td>
                               <button
