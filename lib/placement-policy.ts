@@ -18,16 +18,68 @@ export function enrollmentOf(value: unknown): Enrollment | null {
 export function isNewStudentScan(scan: { enrollment?: string | null }): boolean {
   return enrollmentOf(scan.enrollment) === "신규생";
 }
+
+/**
+ * 신규생 답안지의 수험번호 칸을 어떻게 읽을까.
+ *   phone   4자리 — 전화번호 뒤 4자리(기본). 학생 관리 프로그램(아카)에 4자리 수험번호를
+ *           만들어 둔 학생일 수도 있어 전화번호와 수험번호 양쪽으로 찾는다
+ *   number  5자리 — 학생 관리 프로그램에 만들어 둔 수험번호(아카에 5자리로 넣은 예비 학생)
+ *   null    그 밖 — 검수 화면에서 고쳐야 한다
+ */
+export function newcomerIdKind(studentId: string | null | undefined): "phone" | "number" | null {
+  const digits = (studentId ?? "").trim();
+  if (/^\d{4}$/.test(digits)) return "phone";
+  if (/^\d{5}$/.test(digits)) return "number";
+  return null;
+}
+
+/** 후보를 어떻게 찾았나 — 수험번호로, 전화번호 뒤 4자리로, 또는 양쪽 다 */
+export type NewcomerVia = "number" | "phone" | "both";
+
+/** 수험번호로 찾은 학생과 전화번호로 찾은 후보를 한 목록으로 — 같은 학생이 양쪽에서 나오면 'both' */
+export function mergeNewcomerCandidates<T extends { reportKey: string }>(
+  byNumber: T | undefined | null,
+  byPhone: readonly T[],
+): Array<T & { via: NewcomerVia }> {
+  const out: Array<T & { via: NewcomerVia }> = [];
+  if (byNumber) out.push({ ...byNumber, via: "number" });
+  for (const candidate of byPhone) {
+    const seen = out.find((entry) => entry.reportKey === candidate.reportKey);
+    if (seen) {
+      if (seen.via === "number") seen.via = "both";
+      continue;
+    }
+    out.push({ ...candidate, via: "phone" });
+  }
+  return out;
+}
+
+/**
+ * 사람이 고르지 않아도 되는 후보 — 하나뿐이고, 전화번호로 찾았거나(응시반 안에서 찾은 것) 양쪽에서
+ * 같은 학생이 나왔거나, 수험번호로만 찾았다면 학생 관리 프로그램에 정규 등록이 아닌 응시생으로 있는
+ * 학생. 수험번호만 같은 재원생은 번호가 겹친 다른 학생일 수 있어 자동으로 맞추지 않는다 —
+ * 성적표가 엉뚱한 학부모에게 가는 사고는 되돌리기 어렵다.
+ */
+export function autoMatchCandidate<T extends { via: NewcomerVia; regularEnrolled?: boolean | null }>(
+  list: readonly T[],
+): T | null {
+  if (list.length !== 1) return null;
+  const only = list[0];
+  if (only.via !== "number") return only;
+  return only.regularEnrolled === false ? only : null;
+}
 export type RegistryPlacementStudent={status:string;regularEnrolled?:boolean;examOnly?:boolean;grade?:string};
 export function notificationDecision(student:RegistryPlacementStudent|undefined):'send'|'skip'|'hold'{
   if(!student||typeof student.regularEnrolled!=='boolean')return 'hold';
   if(student.status!=='재원')return 'skip';
   return student.regularEnrolled?'skip':'send';
 }
+/** 반배정 요청에서 고를 수 있는 학년 — 겨울 반배치고사는 초5(예비 초6)부터 본다 */
+export const PLACEMENT_GRADES=['초5','초6','중1','중2','중3','고1','고2','고3'] as const;
 export function placementGrade(grade:string,schoolLevel=''):string{
-  const full=grade.normalize('NFKC').match(/초6|중[123]|고[123]/)?.[0];if(full)return full;
+  const full=grade.normalize('NFKC').match(/초[56]|중[123]|고[123]/)?.[0];if(full)return full;
   const prefix=schoolLevel.startsWith('초')?'초':schoolLevel.startsWith('중')?'중':schoolLevel.startsWith('고')?'고':'';
-  const result=`${prefix}${grade.trim()}`;return /^(초6|중[123]|고[123])$/.test(result)?result:'';
+  const result=`${prefix}${grade.trim()}`;return /^(초[56]|중[123]|고[123])$/.test(result)?result:'';
 }
 const round=(n:number)=>Math.round(n*10)/10;
 // 평균의 분모는 같은 시험을 본, 현재 배정 반 명단에 남아 있는 학생만이다.

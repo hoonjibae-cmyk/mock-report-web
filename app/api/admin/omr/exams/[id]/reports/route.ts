@@ -185,7 +185,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       // 학생 관리 프로그램에서 맞춘 열쇠가 있어야 성적표·반배정 요청이 그 학생에게 간다.
       if (isNewStudentScan(scan) && !(scan.studentKey ?? "").trim()) {
         return NextResponse.json(
-          { error: `${input.name}: 신규생은 '학생 정보 불러오기'로 학생 관리 프로그램의 학생과 먼저 맞춰 주세요.` },
+          { error: `${input.name}: 신규생은 '학생 정보 불러오기'로 학생 관리 프로그램의 학생과 먼저 맞춰 주세요(전화번호 뒤 4자리 또는 아카에 만들어 둔 수험번호로 찾습니다).` },
           { status: 400 },
         );
       }
