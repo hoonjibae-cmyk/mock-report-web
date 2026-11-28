@@ -115,7 +115,7 @@ export async function dispatchPlacementNotifications(){
   const batches=await client.from('placement_notification_batches').select('id').in('state',['pending','error','blocked']).or(`notification_at.is.null,notification_at.lt.${retryBefore}`).order('created_at').limit(1);if(batches.error)throw Error('묶음 알림 대기를 확인하지 못했습니다.');
   // Keep each cron within its 90 second budget. Pending individuals follow next minute.
   if(batches.data?.length){const result=await notifyPlacementBatch(batches.data[0].id,placementResponsibleEmployee);return {checked:1,sent:result.state==='sent'?1:0,batch:true};}
-  const completedBatches=await client.from('placement_notification_batches').select('id,placement_requests!inner(report_id)').eq('state','sent').in('placement_requests.notification_state',['pending','error','blocked']).order('created_at',{ascending:false}).limit(3);if(completedBatches.error)throw Error('묶음 알림 저장 상태를 확인하지 못했습니다.');
+  const completedBatches=await client.from('placement_notification_batches').select('id,placement_requests!inner(report_id)').eq('state','sent').in('placement_requests.notification_state',['pending','error','blocked','uncertain']).order('created_at',{ascending:false}).limit(3);if(completedBatches.error)throw Error('묶음 알림 저장 상태를 확인하지 못했습니다.');
   for(const batch of completedBatches.data??[])await notifyPlacementBatch(batch.id,placementResponsibleEmployee);
   // 중간에 실행이 끊긴 요청은 실제 전송 여부를 알 수 없다. 재전송 대신 확인 대상으로 남긴다.
   const stale=await client.from('placement_requests').update({notification_state:'uncertain',notification_reason:'알림 처리가 중단되었습니다. 중복 전송을 피하려면 슬랙 채널을 확인해 주세요.'}).eq('notification_state','sending').lt('notification_at',retryBefore);

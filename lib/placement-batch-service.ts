@@ -12,7 +12,7 @@ export async function notifyPlacementBatch(id:string,responsible:Responsible,opt
  if(loaded.error)throw Error('묶음 반배정 알림을 확인하지 못했습니다.');
  const batch=loaded.data;
  if(batch.state==='sent'){
-  await client.from('placement_requests').update({notification_state:'sent',notification_reason:null,notification_at:batch.notification_at}).eq('notification_batch_id',id).in('notification_state',['pending','error','blocked']);
+  await client.from('placement_requests').update({notification_state:'sent',notification_reason:null,notification_at:batch.notification_at}).eq('notification_batch_id',id).in('notification_state',['pending','error','blocked','uncertain']);
   return {state:'sent'};
  }
  if(!['pending','error','blocked'].includes(batch.state))return {state:batch.state};
@@ -62,8 +62,8 @@ export async function notifyPlacementBatch(id:string,responsible:Responsible,opt
  const now=new Date().toISOString();
  const saved=await client.from('placement_notification_batches').update({state,reason:reason||null,notification_at:now}).eq('id',id).eq('claim',claim);
  if(saved.error)throw Error('묶음 알림 발송 기록을 저장하지 못했습니다.');
- if(state==='sent'){
-  const savedMembers=await client.from('placement_requests').update({notification_state:'sent',notification_reason:null,notification_at:now}).eq('notification_batch_id',id).in('notification_state',['pending','error','blocked']);
+ if(['sent','error','blocked','uncertain'].includes(state)){
+  const savedMembers=await client.from('placement_requests').update({notification_state:state,notification_reason:reason||null,notification_at:now}).eq('notification_batch_id',id).in('notification_state',['pending','error','blocked','uncertain']);
   if(savedMembers.error)throw Error('묶음 알림 학생 상태를 저장하지 못했습니다.');
  }
  return {state};

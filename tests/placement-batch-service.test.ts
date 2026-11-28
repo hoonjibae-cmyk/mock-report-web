@@ -22,7 +22,7 @@ test('묶음은 서버에 발송 완료를 기록하며 동시 실행·재실행
 });
 test('발송 결과 불명은 중복 발송하지 않고 안전하게 보류한다',async()=>{
  const f=fixture();let attempted=0;f.options.send=async()=>{attempted++;throw Error('connection lost');};
- assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'uncertain');await notifyPlacementBatch('batch',async()=>null,f.options);assert.equal(attempted,1);
+ assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'uncertain');await notifyPlacementBatch('batch',async()=>null,f.options);assert.equal(attempted,1);assert.ok(f.tables.placement_requests.every(r=>r.notification_state==='uncertain'));
 });
 test('학생 정보 조회 장애는 보류하고 복구되면 정상 발송하며 명확한 실패는 재시도한다',async()=>{
  const f=fixture(),lookup=f.options.lookup;f.options.lookup=async()=>({configured:false,error:'down',students:new Map()});assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'blocked');assert.equal(f.sends(),0);
