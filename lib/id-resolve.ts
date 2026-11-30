@@ -17,6 +17,7 @@
 // QR이 있는 답안지는 수험번호가 QR이라 여기 오지 않는다.
 
 import type { ReadConfidence } from "@/lib/omr-scans";
+import { enrollmentOf } from "@/lib/placement-policy";
 
 export type ReviewFlag = Record<string, unknown>;
 
@@ -83,6 +84,11 @@ export interface IdResolutionRow {
   studentIdQr: string | null;
   reviewFlags: readonly ReviewFlag[];
   readConfidence: ReadConfidence | null;
+  /**
+   * 반배치고사 '재원 구분' 표기. 신규생이면 수험번호 칸은 전화번호 뒤 4자리라 명부로 풀지 않는다 —
+   * 형제가 재원 중이면 번호가 같아, 명부가 '그 번호 학생이 있다'고 형제(재원생)로 정해 버린다.
+   */
+  enrollment?: string | null;
 }
 
 /** 바뀐 값만 담는다 — 없는 키는 그대로 둔다는 뜻이다 */
@@ -98,6 +104,8 @@ export interface IdResolution {
  * known은 lookupStudents에 넘긴 번호 중 명부에 있던 것(요청한 문자열 그대로).
  */
 export function resolveStudentId(row: IdResolutionRow, known: ReadonlySet<string>): IdResolution | null {
+  // 신규생 답안지는 명부와 무관하다 — 흐린 자리는 사람이 답안지를 보고 정한다
+  if (enrollmentOf(row.enrollment) === "신규생") return null;
   const query = idCandidateQuery(row.studentId, row.studentIdQr, row.reviewFlags);
   if (!query) return null;
   const id = (row.studentId ?? "").trim();

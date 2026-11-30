@@ -5,6 +5,7 @@ import {
   PREFERRED_SCHEDULES,
   autoMatchCandidate,
   enrollmentOf,
+  enrollmentTag,
   isNewStudentScan,
   mergeNewcomerCandidates,
   newcomerIdKind,
@@ -279,7 +280,7 @@ export default function OmrReportBuilder({
           `신규생 ${pendingNewcomers.length}명 — 맞춤 ${auto}명` +
             (auto > 0 && autoByNumber > 0 ? `(수험번호 ${autoByNumber} · 전화번호 ${autoByPhone})` : "") +
             (several ? ` · 후보 여럿 ${several}명(아래에서 골라 주세요)` : "") +
-            (unsure ? ` · 확인 필요 ${unsure}명(수험번호만 같은 학생 — 아래에서 맞는지 보고 고르세요)` : "") +
+            (unsure ? ` · 확인 필요 ${unsure}명(재원생으로 등록된 학생만 찾음 — 형제일 수 있으니 아래에서 맞는지 보고 고르세요)` : "") +
             (none ? ` · 못 찾음 ${none}명` : "") +
             ".",
         );
@@ -378,10 +379,13 @@ export default function OmrReportBuilder({
         ? `학생 관리 프로그램에서 수험번호 ${digits}인 학생을 찾지 못함 — 아카에 만들어 둔 수험번호가 맞는지 확인한 뒤 다시 불러오세요`
         : `응시반에서 전화번호 뒤 4자리 ${digits}인 학생도, 수험번호 ${digits}인 학생도 찾지 못함 — 학생 관리 프로그램에 응시반으로 등록한 뒤 다시 불러오세요`;
     }
-    if (list.length === 1 && list[0].via === "number") {
-      return "수험번호가 같은 학생이 있지만 재원생(또는 재원 여부 미확인)으로 등록되어 있어 자동으로 맞추지 않았습니다 — 이 학생이 맞으면 위에서 고르세요";
+    if (list.length === 1) {
+      // 하나뿐인데 자동으로 안 맞춘 것 — 재원생(형제일 수 있음)이거나 재원 여부를 모르는 학생이다
+      return list[0].regularEnrolled === true
+        ? `${list[0].name}은(는) 재원생으로 등록된 학생이라(형제일 수 있음) 자동으로 맞추지 않았습니다 — 이 학생이 맞으면 위에서 고르고, 아니면 학생 관리 프로그램에 신규생을 응시반으로 등록한 뒤 다시 불러오세요`
+        : "후보 1명 — 재원 여부를 확인하지 못해 자동으로 맞추지 않았습니다. 맞으면 위에서 고르세요";
     }
-    return list.length === 1 ? "후보 1명 — 위에서 고르세요" : `후보 ${list.length}명(형제·번호 겹침) — 위에서 고르세요`;
+    return `후보 ${list.length}명(형제·번호 겹침) — 신규생을 골라 주세요. ‘재원생 등록’이 붙은 학생은 형제일 수 있습니다`;
   }
 
   /** 반배치고사 — 수험번호 칸 아래 재원 구분 토글과 신규생 맞추기 */
@@ -429,12 +433,10 @@ export default function OmrReportBuilder({
                       c.name,
                       [c.school, c.grade].filter(Boolean).join(" "),
                       c.className,
-                      // 어떻게 찾았는지 — 수험번호만 같은 재원생은 번호가 겹친 다른 학생일 수 있다
-                      c.via === "number"
-                        ? `수험번호 일치${c.regularEnrolled === false ? "" : " · 재원생 등록"}`
-                        : c.via === "both"
-                          ? "수험번호·전화번호 일치"
-                          : "전화 뒤 4자리 일치",
+                      // 등록 구분 — 형제(재원생)와 신규생(응시생)을 가른다. 전화번호 뒤 4자리는 형제가 같다
+                      enrollmentTag(c.regularEnrolled),
+                      // 어떻게 찾았는지
+                      c.via === "number" ? "수험번호 일치" : c.via === "both" ? "수험번호·전화번호 일치" : "전화 뒤 4자리 일치",
                     ]
                       .filter(Boolean)
                       .join(" · ")}

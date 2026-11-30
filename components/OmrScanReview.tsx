@@ -12,6 +12,7 @@ import { PDF_PAGE_LIMIT, countPdfPages, pdfSplitWarning, type PickedPdf } from "
 import { compactMark, isMultiAnswer, toChoices, type MarkValue } from "@/lib/omr-answers";
 import { EXAM_TYPE_LABELS, type OmrExam } from "@/lib/omr-types";
 import type { OmrScan } from "@/lib/omr-scans";
+import { isNewStudentScan } from "@/lib/placement-policy";
 import { describeSkipped, idRange, planConfirm, runPool } from "@/lib/scan-bulk";
 import { matchesScanQuery, onDay, summarizeScanDays } from "@/lib/scan-filter";
 import {
@@ -77,8 +78,11 @@ function hasIdFlag(scan: OmrScan): boolean {
  */
 function idNotes(scan: OmrScan): string[] {
   const out: string[] = [];
+  // 신규생의 수험번호 칸은 전화번호 뒤 4자리 — 명부로 푼 기록은 형제(재원생) 번호와의 우연한 일치라 적지 않는다
+  const newcomer = isNewStudentScan(scan);
   for (const flag of scan.reviewFlags ?? []) {
     if (!flag) continue;
+    if (newcomer && (flag.type === "id_resolved" || flag.type === "id_confirmed")) continue;
     if (flag.type === "id_trailing" && typeof flag.col === "number") {
       out.push(
         `${flag.col + 1}번째 칸에 흐린 자국(${String(flag.candidate ?? "?")})이 있었지만 마킹으로 보지 않았습니다.`,
@@ -285,11 +289,17 @@ export default function OmrScanReview({
     if (day !== null && !days.some((entry) => entry.key === day)) setDay(null);
   }, [day, days]);
 
-  /** 이 답안지의 학생 이름 — 고치는 중인 수험번호를 따라간다. 모르면 빈 문자열 */
+  /**
+   * 이 답안지의 학생 이름 — 고치는 중인 수험번호를 따라간다. 모르면 빈 문자열.
+   * 신규생은 수험번호 칸이 전화번호 뒤 4자리라 번호로 이름을 찾지 않는다 — 번호가 같은 형제(재원생)의
+   * 이름이 붙는다. 성적표 화면에서 맞춘 열쇠가 있을 때만 그 이름을 적는다.
+   */
   const nameOf = useCallback(
     (scan: OmrScan) => {
+      const key = (scan.studentKey ?? "").trim();
+      if (isNewStudentScan(scan)) return (key && studentNames[key]) || "";
       const id = drafts[scan.id]?.studentId ?? scan.studentId ?? "";
-      return studentNames[(scan.studentKey ?? "").trim()] ?? studentNames[id] ?? "";
+      return studentNames[key] ?? studentNames[id] ?? "";
     },
     [drafts, studentNames],
   );
