@@ -38,3 +38,10 @@ test('10명 이상 묶음 요청에서도 신규생 자동 퇴원은 알림에�
  for(const r of f.tables.student_reports)r.report_data.student.enrollment='신규생';
  assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'sent');assert.equal(f.sends(),1);assert.ok(f.tables.placement_requests.every(r=>r.notification_state==='sent'));
 });
+
+test('묶음 본문은 이름·총점을 유지하고 최근 입학상담은 별도 댓글로 전달한다',async()=>{
+ const f=fixture(),student=f.tables.placement_workspaces[0].state.students[0];student.studentCardId='42';
+ student.admissionConsultations=[{id:'n',studentId:'42',content:'최근 입학상담',author:'담당자',createdAt:new Date().toISOString()},{id:'old',studentId:'42',content:'과거 상담',createdAt:'2020-01-01T00:00:00Z'}];
+ const send=f.options.send;f.options.send=async(url:any,init:any)=>{const payload=JSON.parse(init.body);assert.equal(payload.placementConsultations.length,1);assert.match(payload.placementConsultations[0],/최근 입학상담/);assert.doesNotMatch(payload.placementConsultations[0],/과거 상담/);return send(url,init);};
+ assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'sent');
+});
