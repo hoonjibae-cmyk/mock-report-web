@@ -162,7 +162,20 @@ export interface PhoneLookupResult {
  * 형제가 같은 날 시험을 보면 후보가 둘 이상이다 — 고르는 것은 화면이 한다.
  * 실패해도 예외를 던지지 않는다. 이름을 직접 입력하는 길은 늘 열려 있어야 한다.
  */
-export async function lookupByPhoneSuffix(suffixes: string[]): Promise<PhoneLookupResult> {
+/**
+ * 전화번호 조회의 기간. Student-Card 는 기본으로 기준일(오늘)부터 열흘 전까지 응시반이었던 학생을 찾는다 —
+ * 시험 뒤 며칠 지나 채점해도 어제의 신규생이 빠지지 않게. `since` 에 시험일을 주면 그날부터 본다(최대 120일).
+ */
+export interface PhoneLookupPeriod {
+  /** YYYY-MM-DD — 보통 시험일 */
+  since?: string | null;
+  /** YYYY-MM-DD — 기준일, 없으면 오늘 */
+  asOf?: string | null;
+}
+
+const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function lookupByPhoneSuffix(suffixes: string[], period: PhoneLookupPeriod = {}): Promise<PhoneLookupResult> {
   const keys = [...new Set(suffixes.map((s) => String(s ?? "").trim()).filter((s) => /^\d{4}$/.test(s)))];
   const empty: PhoneLookupResult = { configured: directoryConfigured(), matches: new Map(keys.map((k) => [k, []])) };
   if (!empty.configured || keys.length === 0) return empty;
@@ -175,7 +188,12 @@ export async function lookupByPhoneSuffix(suffixes: string[]): Promise<PhoneLook
     const res = await fetch(`${base()}/api/students/phone-lookup`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ suffixes: keys }),
+      body: JSON.stringify({
+        suffixes: keys,
+        // 모양이 맞는 날짜만 보낸다 — Student-Card 는 틀린 모양을 400 으로 돌려준다
+        ...(DATE_SHAPE.test(String(period.since ?? "")) ? { since: period.since } : {}),
+        ...(DATE_SHAPE.test(String(period.asOf ?? "")) ? { asOf: period.asOf } : {}),
+      }),
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 401 || res.status === 403) {

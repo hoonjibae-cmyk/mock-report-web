@@ -214,7 +214,8 @@ export default function OmrReportBuilder({
       const res = await fetch("/api/admin/students/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ examNumbers: numbers, phoneSuffixes: suffixes }),
+        // 시험일을 같이 보낸다 — 시험 뒤 며칠 지나 채점해도 그날 응시반이었던 신규생을 찾는다
+        body: JSON.stringify({ examNumbers: numbers, phoneSuffixes: suffixes, since: exam?.examDate ?? null }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "학생 정보를 불러오지 못했습니다.");
