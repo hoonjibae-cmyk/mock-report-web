@@ -25,10 +25,13 @@ export async function notifyPlacementBatch(id:string,responsible:Responsible,opt
   const members=await client.from('placement_requests').select('report_id,student_key,workspace_id,image_token,preferred_schedule').eq('notification_batch_id',id);
   if(members.error||members.data?.length!==batch.report_ids.length)throw Error('묶음 요청 구성이 변경되었습니다.');
   const rows=members.data!;
+  const allReports=await client.from('student_reports').select('id,student_name,report_data').in('id',rows.map(r=>r.report_id)).eq('is_active',true);
+  if(allReports.error||allReports.data?.length!==rows.length||allReports.data.some(r=>!isGenericReport(r.report_data)))throw Error('묶음 요청의 신규생 구분을 확인하지 못했습니다.');
+  const enrollmentById=new Map(allReports.data.map(r=>[r.id,r.report_data.student.enrollment]));
   const directory=await (options.lookup??lookupStudents)(rows.map(r=>r.student_key));
-  if(directory.error||!directory.configured||rows.some(r=>notificationDecision(directory.students.get(r.student_key))==='hold')){state='blocked';reason='신규생 여부 확인을 기다립니다.';}
+  if(directory.error||!directory.configured||rows.some(r=>notificationDecision(directory.students.get(r.student_key),enrollmentById.get(r.report_id))==='hold')){state='blocked';reason='신규생 여부 확인을 기다립니다.';}
   else {
-   const send=rows.filter(r=>notificationDecision(directory.students.get(r.student_key))==='send');
+   const send=rows.filter(r=>notificationDecision(directory.students.get(r.student_key),enrollmentById.get(r.report_id))==='send');
    const skip=rows.filter(r=>!send.includes(r));
    if(skip.length){const skipped=await client.from('placement_requests').update({notification_state:'skipped',notification_reason:null}).eq('notification_batch_id',id).in('report_id',skip.map(r=>r.report_id));if(skipped.error)throw Error('신규생 상태 변경을 기록하지 못했습니다.');}
    if(send.length<10){
@@ -37,10 +40,8 @@ export async function notifyPlacementBatch(id:string,responsible:Responsible,opt
     state='skipped';reason='발송 전 신규생이 10명 미만으로 변경되어 개별 알림으로 전환했습니다.';
    }else{
     if(!send[0].workspace_id||send.some(r=>r.workspace_id!==send[0].workspace_id))throw Error('반편성 자동 반영 후 묶음 알림을 보냅니다.');
-    const [reports,workspace]=await Promise.all([
-     client.from('student_reports').select('id,student_name,report_data').in('id',send.map(r=>r.report_id)).eq('is_active',true),
-     client.from('placement_workspaces').select('id,state').eq('id',send[0].workspace_id).single(),
-    ]);
+    const reports={data:allReports.data.filter(r=>send.some(m=>m.report_id===r.id)),error:null};
+    const workspace=await client.from('placement_workspaces').select('id,state').eq('id',send[0].workspace_id).single();
     if(reports.error||reports.data?.length!==send.length||workspace.error)throw Error('묶음 알림 성적을 확인하지 못했습니다.');
     const fingerprints:Record<string,string>={};
     for(const r of reports.data!){const member=send.find(m=>m.report_id===r.id)!;if(!isGenericReport(r.report_data))throw Error('성적표 형식을 확인해 주세요.');fingerprints[r.id]=placementResultFingerprint(member.image_token,r.id,r.report_data,member.preferred_schedule);}

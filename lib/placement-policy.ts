@@ -76,10 +76,12 @@ export function enrollmentTag(regularEnrolled: boolean | null | undefined): stri
   return "재원 여부 미확인";
 }
 export type RegistryPlacementStudent={status:string;regularEnrolled?:boolean;examOnly?:boolean;grade?:string};
-export function notificationDecision(student:RegistryPlacementStudent|undefined):'send'|'skip'|'hold'{
+export function notificationDecision(student:RegistryPlacementStudent|undefined,enrollment?:unknown):'send'|'skip'|'hold'{
   if(!student||typeof student.regularEnrolled!=='boolean')return 'hold';
-  if(student.status!=='재원')return 'skip';
-  return student.regularEnrolled?'skip':'send';
+  if(student.regularEnrolled)return 'skip';
+  // An exam-only newcomer remains a placement applicant after the one-day class expires.
+  if(student.status==='재원'||student.status==='퇴원'&&enrollment==='신규생')return 'send';
+  return 'skip';
 }
 /** 반배정 요청에서 고를 수 있는 학년 — 겨울 반배치고사는 초5(예비 초6)부터 본다 */
 export const PLACEMENT_GRADES=['초5','초6','중1','중2','중3','고1','고2','고3'] as const;
