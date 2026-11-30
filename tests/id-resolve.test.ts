@@ -165,3 +165,15 @@ test("명부로 풀지 못한 '2651?'는 지금처럼 두 사유가 붙는다", 
   const v = reviewVerdict(scan(), CTX);
   assert.deepEqual(v.reasons.map((r) => r.code), ["idUncertain", "unknownId", "idUncertain"]);
 });
+
+test("신규생 답안지는 명부로 풀지 않는다 — 전화번호 뒤 4자리가 재원 중인 형제의 수험번호와 같아도", () => {
+  // 운영 사례: 신규생 성은서가 쓴 6918(전화 뒤 4자리)의 다섯째 칸이 흐려 '6918?' — 명부에 6918(오빠, 재원생)만 있다
+  const known = new Set(["6918"]);
+  const sibling = row({ studentId: "6918?", enrollment: "신규생" });
+  assert.equal(resolveStudentId(sibling, known), null, "신규생은 손대지 않는다 — 사람이 답안지를 보고 정한다");
+  // 같은 답안지가 재원생 표기라면 지금처럼 명부가 정한다
+  const regular = resolveStudentId(row({ studentId: "6918?", enrollment: "재원생" }), known);
+  assert.equal(regular?.studentId, "6918");
+  // 표기가 없는(못 읽은) 답안지도 재원생으로 본다
+  assert.equal(resolveStudentId(row({ studentId: "6918?" }), known)?.studentId, "6918");
+});

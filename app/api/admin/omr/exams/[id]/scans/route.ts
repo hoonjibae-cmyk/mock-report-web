@@ -51,7 +51,11 @@ function baseFilename(name: string): string {
  * 둔다. 그러면 지금까지처럼 검수 화면에서 사람이 본다.
  */
 async function resolveTrailingIds(rows: UpsertScanInput[]): Promise<void> {
-  const queries = rows.map((row) => idCandidateQuery(row.studentId, row.studentIdQr, row.reviewFlags));
+  // 신규생(반배치고사) 답안지는 빼고 — 그 칸은 전화번호 뒤 4자리라 명부와 맞출 것이 아니다.
+  // 형제가 재원 중이면 번호가 같아, 명부가 '그 번호 학생이 있다'며 형제(재원생)의 번호로 정해 버린다.
+  const queries = rows.map((row) =>
+    enrollmentOf(row.enrollment) === "신규생" ? null : idCandidateQuery(row.studentId, row.studentIdQr, row.reviewFlags),
+  );
   const keys = [...new Set(queries.flatMap((query) => (query ? query.candidates : [])))];
   if (keys.length === 0) return;
   const directory = await lookupStudents(keys);
@@ -65,6 +69,7 @@ async function resolveTrailingIds(rows: UpsertScanInput[]): Promise<void> {
         studentIdQr: row.studentIdQr ?? null,
         reviewFlags: row.reviewFlags ?? [],
         readConfidence: row.readConfidence ?? null,
+        enrollment: row.enrollment ?? null,
       },
       known,
     );

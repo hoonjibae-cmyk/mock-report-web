@@ -55,18 +55,25 @@ export function mergeNewcomerCandidates<T extends { reportKey: string }>(
 }
 
 /**
- * 사람이 고르지 않아도 되는 후보 — 하나뿐이고, 전화번호로 찾았거나(응시반 안에서 찾은 것) 양쪽에서
- * 같은 학생이 나왔거나, 수험번호로만 찾았다면 학생 관리 프로그램에 정규 등록이 아닌 응시생으로 있는
- * 학생. 수험번호만 같은 재원생은 번호가 겹친 다른 학생일 수 있어 자동으로 맞추지 않는다 —
- * 성적표가 엉뚱한 학부모에게 가는 사고는 되돌리기 어렵다.
+ * 사람이 고르지 않아도 되는 후보 — 하나뿐이고, 학생 관리 프로그램에 **정규 등록이 아닌 응시생(신규)**으로
+ * 있는 학생일 때만. 어떻게 찾았든 재원생은 자동으로 맞추지 않는다 — 형제가 재원 중이면 전화번호 뒤
+ * 4자리가 같아 전화번호로도 형제(재원생)가 나오고, 수험번호(출결번호)로도 형제가 나온다. 신규생 답안지가
+ * 재원생에게 붙으면 성적표가 엉뚱한 학생·학부모에게 가는데, 그 사고는 되돌리기 어렵다. 재원 여부를
+ * 모르는(옛 학생 관리 프로그램) 후보도 사람이 본다.
  */
 export function autoMatchCandidate<T extends { via: NewcomerVia; regularEnrolled?: boolean | null }>(
   list: readonly T[],
 ): T | null {
   if (list.length !== 1) return null;
   const only = list[0];
-  if (only.via !== "number") return only;
   return only.regularEnrolled === false ? only : null;
+}
+
+/** 후보 뒤에 붙이는 등록 구분 — 형제(재원생)와 신규생(응시생)을 한눈에 가르기 위해 */
+export function enrollmentTag(regularEnrolled: boolean | null | undefined): string {
+  if (regularEnrolled === true) return "재원생 등록";
+  if (regularEnrolled === false) return "응시생(신규) 등록";
+  return "재원 여부 미확인";
 }
 export type RegistryPlacementStudent={status:string;regularEnrolled?:boolean;examOnly?:boolean;grade?:string};
 export function notificationDecision(student:RegistryPlacementStudent|undefined):'send'|'skip'|'hold'{

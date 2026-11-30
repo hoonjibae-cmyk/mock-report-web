@@ -42,18 +42,25 @@ test("수험번호로 찾은 학생과 전화번호 후보를 합친다 — 같�
   assert.deepEqual(mergeNewcomerCandidates(null, [student("sc1")]).map((c) => c.via), ["phone"]);
 });
 
-test("자동 맞춤 — 전화번호로 찾은 하나, 양쪽에서 나온 하나, 응시생으로 등록된 수험번호 하나", () => {
-  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(undefined, [student("sc7")]))?.reportKey, "sc7");
-  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("1234"), [student("1234")]))?.reportKey, "1234");
+test("자동 맞춤 — 하나뿐이고 응시생(정규 등록 아님)으로 등록된 학생일 때만, 어떻게 찾았든", () => {
+  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(undefined, [student("sc7", false)]))?.reportKey, "sc7");
+  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("1234", false), [student("1234", false)]))?.reportKey, "1234");
   // 아카에 5자리 수험번호를 만들어 둔 예비 학생 — 정규 등록이 아닌 응시생이라 그 번호면 그 학생이다
   assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("22451", false), []))?.reportKey, "22451");
 });
 
-test("수험번호만 같은 재원생(또는 재원 여부 모름)은 자동으로 맞추지 않는다 — 번호가 겹친 다른 학생일 수 있다", () => {
+test("재원생(형제일 수 있음)은 전화번호로 찾았어도 자동으로 맞추지 않는다 — 운영 사례: 성은서의 답안지가 오빠 성영석에게 붙었다", () => {
+  // 신규생 동생이 쓴 전화 뒤 4자리로 응시반에서 오빠(재원생)만 나온 경우
+  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(undefined, [student("6918", true)])), null);
+  // 오빠의 출결번호(6918)가 전화 뒤 4자리와 같아 수험번호로도 전화번호로도 오빠가 나온 경우
+  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("6918", true), [student("6918", true)])), null);
+  // 수험번호만 같은 재원생, 재원 여부를 모르는 학생
   assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("1234", true), [])), null);
-  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("1234"), [])), null);
-  // 후보가 여럿이면 언제나 사람이 고른다
-  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(student("1234", false), [student("sc9")])), null);
+  assert.equal(autoMatchCandidate(mergeNewcomerCandidates(undefined, [student("sc7")])), null);
+  // 후보가 여럿이면(오빠 + 동생) 언제나 사람이 고른다 — 둘 다 목록에 올라온다
+  const both = mergeNewcomerCandidates(student("6918", true), [student("6918", true), student("sc77", false)]);
+  assert.deepEqual(both.map((c) => [c.reportKey, c.via, c.regularEnrolled]), [["6918", "both", true], ["sc77", "phone", false]]);
+  assert.equal(autoMatchCandidate(both), null);
   assert.equal(autoMatchCandidate([]), null);
 });
 

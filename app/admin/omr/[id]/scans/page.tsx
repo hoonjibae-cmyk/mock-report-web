@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getCurrentUser, hasPermission } from "@/lib/auth";
 import { getVisibleExam } from "@/lib/exam-access";
 import { listScans, scanKey, type OmrScan } from "@/lib/omr-scans";
+import { isNewStudentScan } from "@/lib/placement-policy";
 import { listReviewStudents } from "@/lib/reports";
 import { directoryConfigured, lookupStudents } from "@/lib/student-directory";
 import { loadUploaderNames } from "@/lib/uploader-names";
@@ -27,10 +28,13 @@ async function loadStudentNames(examId: string, scans: OmrScan[]): Promise<Recor
   } catch {
     // 성적표 목록을 못 읽어도 이름 없이 간다
   }
-  // 학생 관리 프로그램에는 수험번호(카드번호)로만 물을 수 있다 — sc<학생ID> 열쇠는 뺀다
+  // 학생 관리 프로그램에는 수험번호(카드번호)로만 물을 수 있다 — sc<학생ID> 열쇠는 뺀다.
+  // 아직 맞추지 않은 신규생도 뺀다 — 그 칸의 숫자는 전화번호 뒤 4자리라, 번호가 같은 형제(재원생)의
+  // 이름이 붙어 "자동으로 형제로 인식된다"고 보인다. 신규생 이름은 성적표 화면에서 맞춘 뒤에 나온다.
   const missing = [
     ...new Set(
       scans
+        .filter((scan) => !(isNewStudentScan(scan) && !(scan.studentKey ?? "").trim()))
         .map((scan) => (scanKey(scan) ?? "").trim())
         .filter((key) => key && !names[key] && !/^sc\d+$/.test(key)),
     ),
