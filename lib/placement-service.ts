@@ -1,3 +1,4 @@
+import {placementConsultations} from './placement-consultations';
 import {placementBatchGroups} from './placement-batch';
 import {notifyPlacementBatch} from './placement-batch-service';
 import {placementStudentContext} from '@/lib/placement-student-context';
@@ -41,8 +42,9 @@ async function notifyRequest(row:PlacementRequest,name:string){
     const snapshot=await registerPlacementSnapshot(row.image_token,row.report_id,currentReport.data.report_data,row.preferred_schedule);
     const target=workspace.data.state.students?.find((s:{reportId?:string;removed?:boolean})=>s.reportId===row.report_id&&!s.removed);
     const context=placementStudentContext({school:currentReport.data.school||currentReport.data.report_data.student.school,sourceGrade:currentReport.data.grade||row.grade,targetGrade:target?.grade,workspaceTitle:workspace.data.title,requestedAt:row.requested_at});
+    const counselling=placementConsultations(workspace.data.state,row.report_id,name);
     submitted=true;
-    const response=await fetch(`${(process.env.HR_API_URL??'').replace(/\/$/,'')}/api/slack/notify`,{method:'POST',headers:{'content-type':'application/json','x-app':'omr-report','x-api-key':process.env.HR_API_KEY??''},body:JSON.stringify({placementRequest:{requestId:row.image_token,resultId:snapshot.id,requestedAt:row.requested_at,studentName:name,requestedBy:row.requested_by,responsibleEmpNo},channel:PLACEMENT_CHANNEL,text:`${row.notification_reason==='묶음 요청 이후 재시험 결과'?'재시험 결과 · 반배정 요청':'반배정 요청'} · ${name}${context?` · ${context}`:''}\n선호 요일: ${row.preferred_schedule}\n${classfitUrl}`,imageUrl:summaryUrl(snapshot.id),imageAlt:`${name} 반배치고사 성적 요약 · 선호 요일 ${row.preferred_schedule}`}),signal:AbortSignal.timeout(25000)});
+    const response=await fetch(`${(process.env.HR_API_URL??'').replace(/\/$/,'')}/api/slack/notify`,{method:'POST',headers:{'content-type':'application/json','x-app':'omr-report','x-api-key':process.env.HR_API_KEY??''},body:JSON.stringify({placementConsultations:counselling.comments,placementRequest:{requestId:row.image_token,resultId:snapshot.id,requestedAt:row.requested_at,studentName:name,requestedBy:row.requested_by,responsibleEmpNo},channel:PLACEMENT_CHANNEL,text:`${row.notification_reason==='묶음 요청 이후 재시험 결과'?'재시험 결과 · 반배정 요청':'반배정 요청'} · ${name}${context?` · ${context}`:''}\n선호 요일: ${row.preferred_schedule}\n${classfitUrl}${counselling.inline?`\n\n${counselling.inline}`:''}`,imageUrl:summaryUrl(snapshot.id),imageAlt:`${name} 반배치고사 성적 요약 · 선호 요일 ${row.preferred_schedule}`}),signal:AbortSignal.timeout(25000)});
     const result=await response.json().catch(()=>null);
     if(result?.delivered===true&&result.imageIncluded===true){state='sent';reason='';}
     else if(result?.delivered===false||response.status===400||response.status===401||response.status===403){state='error';reason=result?.error??'슬랙 알림 서비스 설정을 확인해 주세요.';}

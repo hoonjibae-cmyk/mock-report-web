@@ -1,3 +1,4 @@
+import {placementConsultations} from './placement-consultations';
 import {placementResultFingerprint} from './placement-result-snapshot';
 import {isGenericReport} from './omr-report-types';
 import {randomUUID} from 'node:crypto';
@@ -51,6 +52,8 @@ export async function notifyPlacementBatch(id:string,responsible:Responsible,opt
     students.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'ko'));
     const responsibleEmpNo=await responsible(batch.requested_by);
     const payload={placementBatch:{requestId:id,requestedBy:batch.requested_by,responsibleEmpNo,students,workspaceUrl:classfitDestinationUrl(workspace.data,send[0].report_id)},channel:'C06PAG818TZ',text:`신규생 ${students.length}명의 반편성 요청이 있습니다.`};
+    const consultations=reports.data!.flatMap(r=>placementConsultations(workspace.data.state,r.id,r.student_name).allComments??[]);
+    Object.assign(payload,{placementConsultations:consultations});
     submitted=true;
     const response=await (options.send??fetch)(`${(process.env.HR_API_URL??'').replace(/\/$/,'')}/api/slack/notify`,{method:'POST',headers:{'content-type':'application/json','x-app':'omr-report','x-api-key':process.env.HR_API_KEY??''},body:JSON.stringify(payload),signal:AbortSignal.timeout(25000)});
     const result=await response.json().catch(()=>null);
