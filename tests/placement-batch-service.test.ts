@@ -32,3 +32,9 @@ test('발송 전 재원 등록 등으로 신규생이 9명으로 줄면 개별 �
  const f=fixture(),lookup=f.options.lookup;f.options.lookup=async()=>{const d=await lookup();d.students.get('report-0').regularEnrolled=true;return d;};
  assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'skipped');assert.equal(f.sends(),0);assert.equal(f.tables.placement_requests[0].notification_state,'skipped');assert.ok(f.tables.placement_requests.slice(1).every(r=>r.notification_batch_id===null));
 });
+
+test('10명 이상 묶음 요청에서도 신규생 자동 퇴원은 알림에서 누락하지 않는다',async()=>{
+ const f=fixture(),lookup=f.options.lookup;f.options.lookup=async()=>{const d=await lookup();for(const s of d.students.values())s.status='퇴원';return d;};
+ for(const r of f.tables.student_reports)r.report_data.student.enrollment='신규생';
+ assert.equal((await notifyPlacementBatch('batch',async()=>null,f.options)).state,'sent');assert.equal(f.sends(),1);assert.ok(f.tables.placement_requests.every(r=>r.notification_state==='sent'));
+});

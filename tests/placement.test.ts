@@ -82,3 +82,12 @@ test('상담 성적표는 대기 학생을 해당 반에 포함하고 제외 배
   assert.equal(result.student.className,'상담반');assert.equal(result.cohort.count,2);assert.equal(result.cohort.mean,80);assert.equal(result.rank,2);
   assert.equal(reportClassMembers({memberships:[]}).length,0);
 });
+
+test('신규 응시생 자동 퇴원은 알림 대상이며 정규 재원·휴원·불명확한 퇴원 정보는 제외·보류한다',()=>{
+ assert.equal(notificationDecision({status:'퇴원',regularEnrolled:false},'신규생'),'send');
+ assert.equal(notificationDecision({status:'퇴원',regularEnrolled:true},'신규생'),'skip');
+ assert.equal(notificationDecision({status:'퇴원',regularEnrolled:false},'재원생'),'skip');
+ assert.equal(notificationDecision({status:'퇴원',regularEnrolled:false}),'skip');
+ assert.equal(notificationDecision({status:'휴원',regularEnrolled:false},'신규생'),'skip');
+ assert.equal(notificationDecision({status:'퇴원'},'신규생'),'hold');
+});

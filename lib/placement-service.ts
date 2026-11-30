@@ -55,7 +55,7 @@ export async function requestPlacement(rows:Array<{id:string;key:string;data:Gen
   const client=getSupabaseAdmin(),directory=await lookupStudents(rows.map(r=>r.key));
   const savedRows:Array<{saved:PlacementRequest;name:string;decision:string;batchEligible:boolean}>=[];
   for(const row of rows){
-    const student=directory.students.get(row.key),decision=directory.error?'hold':notificationDecision(student);
+    const student=directory.students.get(row.key),decision=directory.error?'hold':notificationDecision(student,row.data.student.enrollment);
     const grade=placementGrade(row.grade??student?.grade??'',student?.schoolLevel??'');
     const schedule=preferredSchedule(row.preferredSchedule);if(!grade||!schedule)throw Error(`${row.data.student.name}: 학년과 선호 요일을 확인해 주세요.`);
     const {data:existing,error:readError}=await client.from('placement_requests').select('*').eq('exam_id',row.data.examId).eq('student_key',row.key).maybeSingle();if(readError)throw Error('반배정 요청 데이터베이스 업데이트를 확인해 주세요.');
@@ -123,13 +123,15 @@ export async function dispatchPlacementNotifications(){
   const {data:rows,error}=await client.from('placement_requests').select('*').is('notification_batch_id',null).in('notification_state',['pending','error','blocked']).or(`notification_at.is.null,notification_at.lt.${retryBefore}`).order('requested_at').limit(20);if(error)throw Error('반배정 알림 대기를 불러오지 못했습니다.');
   if(!rows?.length)return {checked:0,sent:0};
   const directory=await lookupStudents(rows.map(r=>r.student_key));if(directory.error||!directory.configured)return {checked:rows.length,sent:0,held:true};
+  const pendingReports=await client.from('student_reports').select('id,student_name,is_active,report_data').in('id',rows.map(r=>r.report_id));
+  if(pendingReports.error)throw Error('반배정 요청의 신규생 구분을 확인하지 못했습니다.');
+  const reportsById=new Map((pendingReports.data??[]).map(r=>[r.id,r]));
   let checked=0,sent=0;const deadline=Date.now()+55000;
-  for(const row of rows){if(Date.now()+26000>deadline)break;const decision=notificationDecision(directory.students.get(row.student_key));if(decision==='hold'){
+  for(const row of rows){if(Date.now()+26000>deadline)break;const report=reportsById.get(row.report_id);if(!report?.is_active||!isGenericReport(report.report_data))continue;const decision=notificationDecision(directory.students.get(row.student_key),report.report_data.student.enrollment);if(decision==='hold'){
       const held=await client.from('placement_requests').update({notification_state:'blocked',notification_at:new Date().toISOString(),notification_reason:'Student Card의 재원 여부 확인이 필요합니다.'}).eq('report_id',row.report_id).eq('notification_state',row.notification_state);if(held.error)throw Error('알림 보류 상태를 기록하지 못했습니다.');checked++;continue;
     }
     if(decision==='skip'){await client.from('placement_requests').update({notification_state:'skipped',notification_reason:null}).eq('report_id',row.report_id).eq('notification_state',row.notification_state);checked++;continue;}
     if(row.notification_state==='blocked'){const changed=await client.from('placement_requests').update({notification_state:'pending',notification_reason:null}).eq('report_id',row.report_id).eq('notification_state','blocked').select('report_id');if(!changed.data?.length)continue;}
-    const {data:report}=await client.from('student_reports').select('student_name,is_active').eq('id',row.report_id).maybeSingle();if(!report?.is_active)continue;
     try{await deliverToClassfit([row.report_id]);}catch{console.warn('ClassFit delivery pending; Slack deferred');continue;}
     const result=await notifyRequest({...row,notification_state:'pending'},report.student_name);checked++;if(result.state==='sent')sent++;
     await new Promise(resolve=>setTimeout(resolve,1100));
