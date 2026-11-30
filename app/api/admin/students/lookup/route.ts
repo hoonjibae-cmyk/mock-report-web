@@ -33,6 +33,8 @@ export async function POST(request: Request) {
     const examNumbers = clean(body.examNumbers);
     // 신규생 답안지의 수험번호 칸 = 전화번호 뒤 4자리. 응시반에서 그 번호의 학생을 찾는다.
     const phoneSuffixes = clean(body.phoneSuffixes);
+    // 시험일 — 전화번호 조회가 그날부터 응시반이었던 학생을 찾게 한다(없으면 Student-Card 기본: 오늘부터 열흘)
+    const since = /^\d{4}-\d{2}-\d{2}$/.test(String(body.since ?? "")) ? String(body.since) : null;
     if (examNumbers.length === 0 && phoneSuffixes.length === 0) {
       return NextResponse.json({ error: "조회할 수험번호가 없습니다." }, { status: 400 });
     }
@@ -45,7 +47,7 @@ export async function POST(request: Request) {
 
     const [result, phone] = await Promise.all([
       lookupStudents(examNumbers),
-      phoneSuffixes.length > 0 ? lookupByPhoneSuffix(phoneSuffixes) : null,
+      phoneSuffixes.length > 0 ? lookupByPhoneSuffix(phoneSuffixes, { since }) : null,
     ]);
     return NextResponse.json({
       ok: true,
