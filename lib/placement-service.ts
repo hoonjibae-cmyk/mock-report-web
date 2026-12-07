@@ -4,7 +4,9 @@ import {notifyPlacementBatch} from './placement-batch-service';
 import {placementStudentContext} from '@/lib/placement-student-context';
 import {placementResultFingerprint,registerPlacementSnapshot} from '@/lib/placement-result-snapshot';
 import {loadPlacementReportFeedback,type PlacementReportFeedback} from '@/lib/placement-report-feedback';
-import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
+import {summaryUrl} from './placement-image-signature';
+export {summarySignature,validSummarySignature,summaryUrl} from './placement-image-signature';
 import {getSupabaseAdmin} from '@/lib/supabase-admin';
 import {lookupStudents} from '@/lib/student-directory';
 import {reportClassMembers,applyAssignedClass,notificationDecision,placementGrade,preferredSchedule} from '@/lib/placement-policy';
@@ -17,12 +19,6 @@ type PlacementRequest={notification_batch_id?:string|null;notification_reason?:s
 type Member={studentId:string;classId:string;excluded?:boolean};
 type PlacementStudent={id:string;cardNo:string;reportId?:string;reportWorkspaceId?:string;examId?:string;removed?:boolean;registryStatus?:string;examOnly?:boolean;regularEnrolled?:boolean};
 type PlacementWorkspace={id:string;state:{students:PlacementStudent[];memberships:Member[];waitlist?:Member[];classes:Array<{id:string;name:string;schedule?:string;archived?:boolean}>}};
-export function summarySignature(token:string,expires:number){return createHmac('sha256',process.env.AUTH_SECRET??'').update(`placement-summary:${token}:${expires}`).digest('hex');}
-export function validSummarySignature(token:string,expires:number,signature:string){
-  if(!process.env.AUTH_SECRET||!Number.isSafeInteger(expires)||expires<Date.now()||expires>Date.now()+8*86400000)return false;
-  const a=Buffer.from(signature),b=Buffer.from(summarySignature(token,expires));return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function summaryUrl(token:string){const expires=Date.now()+7*86400000;return `https://report.yussam.com/api/placement/summary/${token}?expires=${expires}&signature=${summarySignature(token,expires)}`;}
 async function notifyRequest(row:PlacementRequest,name:string){
   const client=getSupabaseAdmin(),claim=randomUUID();
   const destination=await client.from('placement_requests').select('workspace_id,grade').eq('report_id',row.report_id).single();
