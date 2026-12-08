@@ -1,3 +1,4 @@
+import {placementLevelGuide,type PlacementLevelState} from './placement-level-guide';
 import {placementConsultations} from './placement-consultations';
 import {placementBatchGroups} from './placement-batch';
 import {notifyPlacementBatch} from './placement-batch-service';
@@ -18,7 +19,7 @@ export const PLACEMENT_CHANNEL='C06PAG818TZ';
 type PlacementRequest={notification_batch_id?:string|null;notification_reason?:string|null;requested_by:string;report_id:string;exam_id:string;student_key:string;grade:string;preferred_schedule:string;workspace_id:string|null;notification_state:string;image_token:string;requested_at:string};
 type Member={studentId:string;classId:string;excluded?:boolean};
 type PlacementStudent={id:string;cardNo:string;reportId?:string;reportWorkspaceId?:string;examId?:string;removed?:boolean;registryStatus?:string;examOnly?:boolean;regularEnrolled?:boolean};
-type PlacementWorkspace={id:string;state:{students:PlacementStudent[];memberships:Member[];waitlist?:Member[];classes:Array<{id:string;name:string;schedule?:string;archived?:boolean}>}};
+type PlacementWorkspace={id:string;title:string;state:Omit<PlacementLevelState,'classes'>&{students:PlacementStudent[];memberships:Member[];waitlist?:Member[];classes:Array<{id:string;name:string;grade?:string;levelId?:string;schedule?:string;archived?:boolean}>}};
 async function notifyRequest(row:PlacementRequest,name:string){
   const client=getSupabaseAdmin(),claim=randomUUID();
   const destination=await client.from('placement_requests').select('workspace_id,grade').eq('report_id',row.report_id).single();
@@ -146,7 +147,7 @@ export async function resolveAssignedReport(reportId:string,workspaceId?:string,
   const body=row.report_data;if(body.examType!=='placement')return {report:body,teacherComment:row.teacher_comment};
   if(requestError)throw Error('반배정 데이터베이스 업데이트를 확인해 주세요.');
   const targetId=workspaceId||request?.workspace_id;if(!targetId)return {report:null,reason:'반배정을 마친 뒤 성적표를 출력할 수 있습니다.'};
-  const {data:w,error:workspaceError}=await client.from('placement_workspaces').select('id,state').eq('id',targetId).maybeSingle();if(workspaceError||!w)return {report:null,reason:'반편성 회차를 확인해 주세요.'};
+  const {data:w,error:workspaceError}=await client.from('placement_workspaces').select('id,title,state').eq('id',targetId).maybeSingle();if(workspaceError||!w)return {report:null,reason:'반편성 회차를 확인해 주세요.'};
   // 카드번호(=student_key)로 맞추되, 유쌤 반편성이 성적표 ID를 들고 있으면 그것으로도 맞춘다(카드번호 없는 신규생)
   const workspace=w as PlacementWorkspace,s=workspace.state.students.find(s=>!s.removed&&(s.cardNo===row.student_key||s.reportId===row.id)&&s.registryStatus!=='withdrawn');
   const membership=s?reportClassMembers(workspace.state).filter(m=>m.studentId===s.id&&!m.excluded):[];
@@ -158,7 +159,7 @@ export async function resolveAssignedReport(reportId:string,workspaceId?:string,
   const keys=[...new Set(workspace.state.students.filter(s=>ids.has(s.id)&&!s.removed&&s.registryStatus!=='withdrawn').map(s=>s.cardNo).filter(Boolean))];
   const peers:GenericReportData[]=[];
   for(let from=0;;from+=500){const {data,error}=await client.from('student_reports').select('student_key,report_data,created_at').eq('exam_id',row.exam_id).eq('is_active',true).in('student_key',keys).order('created_at',{ascending:false}).range(from,from+499);if(error)throw Error('배정 반의 성적 평균을 불러오지 못했습니다.');for(const peer of data??[])if(isGenericReport(peer.report_data)&&!peers.some(p=>p.student.key===peer.student_key))peers.push(peer.report_data);if((data?.length??0)<500)break;}
-  return {keyFeedback:await loadPlacementReportFeedback(body,s),teacherComment:row.teacher_comment,report:applyAssignedClass(body,peers,`${assigned.name}${assigned.schedule?` · ${assigned.schedule}`:''}`)};
+  return {keyFeedback:await loadPlacementReportFeedback(body,s),teacherComment:row.teacher_comment,report:{...applyAssignedClass(body,peers,`${assigned.name}${assigned.schedule?` · ${assigned.schedule}`:''}`),placementLevelGuide:placementLevelGuide(workspace.title,workspace.state,assigned.id)??undefined}};
 }
 export async function placementStatuses(examId:string){
   const client=getSupabaseAdmin(),{data:rows,error}=await client.from('placement_requests').select('report_id,student_key,workspace_id,preferred_schedule,notification_state').eq('exam_id',examId).order('requested_at');if(error)throw Error('반배정 요청 데이터베이스 업데이트를 확인해 주세요.');

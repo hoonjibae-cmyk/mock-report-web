@@ -1,3 +1,4 @@
+import PlacementLevelGuide from '@/components/PlacementLevelGuide';
 import type {PlacementReportFeedback} from '@/lib/placement-report-feedback';
 import A4GenericReport from "@/components/A4GenericReport";
 import AcademyLogo from "@/components/AcademyLogo";
@@ -221,6 +222,7 @@ export default function GenericReport({
         </header>
 
         <section className="overall-section">
+          {placement&&report.placementLevelGuide&&<PlacementLevelGuide guide={report.placementLevelGuide}/>}
           <div className="overall-kpis generic-kpis">
             <div>
               <span>원점수</span>
