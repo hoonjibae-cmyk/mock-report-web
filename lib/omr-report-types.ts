@@ -131,6 +131,8 @@ export function recentGrowth(
 }
 
 export interface GenericReportData {
+  /** Current placement configuration, injected when opening an assigned report. */
+  placementLevelGuide?: import('./placement-level-guide').PlacementLevelGuide;
   schemaVersion: 2;
   family: "C_generic";
   examId: string;
