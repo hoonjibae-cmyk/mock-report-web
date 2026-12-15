@@ -1,3 +1,4 @@
+import {newsletterPrintSections} from './monthly-newsletter';
 /**
  * OMR 성적표의 A4 쪽 계획 — 어떤 덩어리를 어느 쪽에 실을지.
  *
@@ -55,7 +56,8 @@ export type A4BlockKey =
   | "comment-overview"
   | "comment-notes"
   | "comment-personal"
-  | "comment-feedback";
+  | "comment-feedback"
+  | `newsletter-${number}`;
 
 export interface A4ReportBlock extends A4Block {
   key: A4BlockKey;
@@ -143,6 +145,7 @@ export function a4ReportBlocks(report: GenericReportData, comments?: ReportComme
     push("comment-feedback", CARD_MM + band() + 5 + entries);
   }
 
+  if(report.examType==='monthly'&&comments?.monthlyNotice)newsletterPrintSections(comments.monthlyNotice).forEach((section,i)=>push(`newsletter-${i}`,CARD_MM+HEAD_MM+(i===0?22:0)+lines(section.text)*LINE_MM));
   return blocks;
 }
 

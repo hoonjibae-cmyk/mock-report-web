@@ -1,3 +1,4 @@
+import MonthlyNewsletterReport from '@/components/MonthlyNewsletterReport';
 import { Fragment, type ReactNode } from "react";
 import AcademyLogo from "@/components/AcademyLogo";
 import ParentTrendChart from "@/components/ParentTrendChart";
@@ -456,6 +457,7 @@ export default function A4GenericReport({
   const firstComment = plan.blocks.find((block) => block.key.startsWith("comment-"))?.key;
 
   const render = (key: A4BlockKey): ReactNode => {
+    if(key.startsWith('newsletter-')&&comments?.monthlyNotice)return <MonthlyNewsletterReport value={comments.monthlyNotice} className={comments.monthlyNoticeClass??report.student.className} sectionIndex={Number(key.slice('newsletter-'.length))}/>;
     switch (key) {
       case "header":
         return <Header report={report} />;

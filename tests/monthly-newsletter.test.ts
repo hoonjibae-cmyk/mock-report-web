@@ -1,0 +1,46 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {monthKey,nextMonth,newsletterClasses,newsletterKey,validateNewsletter,selectPublishedNewsletter,newsletterPrintSections,newsletterSections,applyNewsletterChanges,type MonthlyNewsletter} from '../lib/monthly-newsletter';
+import {planA4Report} from '../lib/a4-report-plan';
+import type {GenericReportData} from '../lib/omr-report-types';
+const content={announcement:'학부모님께 안내드립니다.',bestStudents:'김예시 학생 · 축하합니다.',nextGoals:'문법 적용 연습',bestCriteria:'풀이 근거를 꼼꼼하게 표시한 학생',schedule:'12월 24~27일 겨울방학\n12월 28일 겨울학기 개강'};
+const notice=validateNewsletter(content,'2026-11','홍경지');
+test('calendar month and next-month labels handle Korean midnight and the year rollover',()=>{
+ assert.equal(monthKey('2026-11-30'),'2026-11');assert.equal(monthKey('2026-11-30T15:00:00Z'),'2026-12');assert.equal(nextMonth('2026-12'),'2027-01');
+ assert.equal(monthKey('2026-13'),null);assert.throws(()=>newsletterKey('not-a-month'));
+ assert.equal(newsletterSections(notice).find(s=>s.key==='bestCriteria')?.title,'12월 BEST 학생 선발 기준');
+});
+test('teachers can target only their own classes; no-match and empty-directory cases do not fall back to everybody',()=>{
+ const board=[{className:'M3A',teacher:'홍 경지'},{className:'M3B',teacher:'홍경지'},{className:'M5',teacher:'다른담임'}];
+ assert.deepEqual(newsletterClasses('홍경지',false,board).map(c=>c.className),['M3A','M3B']);
+ assert.deepEqual(newsletterClasses('없는이름',false,board),[]);assert.deepEqual(newsletterClasses('',false,board),[]);assert.equal(newsletterClasses('관리자',true,board).length,3);
+});
+test('only the published notice for the exact month and class appears; editing drafts never replaces it',()=>{
+ const store={classes:{M3A:{draft:{...notice,bestStudents:'미공개 학생'},published:notice,updatedAt:'now'},M3B:{draft:notice,published:null,updatedAt:'now'}}};
+ assert.equal(selectPublishedNewsletter(store,'2026-11','M3A','monthly')?.bestStudents,content.bestStudents);
+ assert.equal(selectPublishedNewsletter(store,'2026-11','M3B','monthly'),null);assert.equal(selectPublishedNewsletter(store,'2026-12','M3A','monthly'),null);
+ assert.equal(selectPublishedNewsletter(store,'2026-11','M3A','placement'),null);assert.equal(selectPublishedNewsletter(store,'2026-11','','monthly'),null);
+});
+test('bulk saves are all-or-nothing, preserve other classes, and keep BEST names scoped to each class',()=>{
+ const allowed=[{className:'M3A',teacher:'홍경지'},{className:'M3B',teacher:'홍경지'}],input={month:'2026-11',classes:['M3A','M3B'],action:'publish',content,bestStudents:{M3A:'학생A',M3B:'학생B'}};
+ const saved=applyNewsletterChanges({classes:{}},allowed,input,'now');
+ assert.equal(saved.classes.M3A.published?.bestStudents,'학생A');assert.equal(saved.classes.M3B.published?.bestStudents,'학생B');
+ const draft=applyNewsletterChanges(saved,allowed,{...input,classes:['M3A'],action:'save',content:{...content,announcement:'다시 쓴 초안'}},'later');
+ assert.equal(draft.classes.M3A.published?.announcement,content.announcement);assert.equal(draft.classes.M3B,saved.classes.M3B);
+ assert.throws(()=>applyNewsletterChanges(saved,allowed,{...input,classes:['M3A','다른반']},'later'));
+ assert.equal(saved.classes.M3A.draft.announcement,content.announcement);
+ const removed=applyNewsletterChanges(draft,allowed,{...input,classes:['M3A'],action:'unpublish'},'later');
+ assert.equal(removed.classes.M3A.published,null);assert.equal(removed.classes.M3A.draft.announcement,'다시 쓴 초안');assert.equal(removed.classes.M3B.published?.bestStudents,'학생B');
+});
+test('input is bounded, empty sections are omitted and long notices are split without losing their contents',()=>{
+ assert.throws(()=>validateNewsletter({...content,announcement:'x'.repeat(3001)},'2026-11','담임'));
+ const long:MonthlyNewsletter={...notice,announcement:'학'.repeat(3000),bestStudents:'',schedule:Array.from({length:45},(_,i)=>`일정 ${i}`).join('\n')};
+ const parts=newsletterPrintSections(long);assert.ok(parts.length>5);assert.ok(parts.every(s=>s.text.length<750));
+ assert.equal(parts.filter(p=>p.key==='announcement').map(p=>p.text.replaceAll('\n','')).join(''),'학'.repeat(3000));
+ assert.equal(parts.some(p=>p.key==='bestStudents'),false);assert.equal(parts.filter(p=>p.key==='schedule').map(p=>p.text).join('\n'),long.schedule);
+});
+test('A4 planning includes every published newsletter section and never puts it on other exam types',()=>{
+ const report={examType:'monthly',growth:[],cohort:{},score:{},items:[],areas:[],contents:[]} as unknown as GenericReportData;
+ const comments={overview:null,personal:null,keywords:[],monthlyNotice:notice};
+ const plan=planA4Report(report,comments),keys=plan.pages.flat();assert.equal(keys.filter(k=>k.startsWith('newsletter-')).length,newsletterPrintSections(notice).length);
+ assert.equal(planA4Report({...report,examType:'saturday'},comments).pages.flat().some(k=>k.startsWith('newsletter-')),false);
+});
