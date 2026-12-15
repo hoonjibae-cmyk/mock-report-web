@@ -1,3 +1,5 @@
+import {readMonthlyNewsletters} from '@/lib/monthly-newsletter-store';
+import {monthKey,selectPublishedNewsletter} from '@/lib/monthly-newsletter';
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import A4GenericReport from "@/components/A4GenericReport";
@@ -63,7 +65,8 @@ export default async function OmrPrintPage(context: {
       (!wantClass || row.className === wantClass) &&
       (wantStudents.size === 0 || wantStudents.has(row.id) || (row.studentKey !== null && wantStudents.has(row.studentKey))),
   );
-  const prepared = selected.map((row) => ({ row, comments: publishedComments(overview, row.teacherComment) }));
+  const month=monthKey(exam.examDate??exam.createdAt),notices=exam.examType==='monthly'&&month?await readMonthlyNewsletters(month):null;
+  const prepared = selected.map((row) => ({ row, comments: {...publishedComments(overview, row.teacherComment),monthlyNotice:month?selectPublishedNewsletter(notices?.value,month,row.className,exam.examType):null,monthlyNoticeClass:row.className} }));
   const pageCount = prepared.reduce((sum, entry) => sum + planA4Report(entry.row.report, entry.comments).pages.length, 0);
   const classNames = [...new Set(rows.map((row) => row.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
 

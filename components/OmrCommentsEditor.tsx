@@ -1,5 +1,7 @@
 "use client";
 
+import MonthlyNewsletterEditor from '@/components/MonthlyNewsletterEditor';
+import {monthKey} from '@/lib/monthly-newsletter';
 import TrendChart from "@/components/TrendChart";
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -545,6 +547,8 @@ export default function OmrCommentsEditor({
       {!aiEnabled ? (
         <p className="subtle">OPENAI_API_KEY가 없어 AI 초안 버튼은 동작하지 않습니다. 직접 작성해 저장할 수 있습니다.</p>
       ) : null}
+
+      {exam.examType==='monthly'&&<MonthlyNewsletterEditor initialMonth={monthKey(exam.examDate??exam.createdAt)??new Date().toISOString().slice(0,7)} canEdit={canEdit}/>}
 
       {/* 작성 방식 — 선생님마다 쓰는 방식이 다르므로 시험마다 고른다 */}
       <section className="panel style-picker-panel">

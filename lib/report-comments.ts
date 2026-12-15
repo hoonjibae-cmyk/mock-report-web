@@ -12,6 +12,8 @@ import type { OverviewComment, TeacherComment } from "@/lib/omr-comments";
 
 /** 열람 시점에 주입되는 담임 의견(성적표 생성 후에도 수정 가능) */
 export interface ReportComments {
+  monthlyNotice?: import('./monthly-newsletter').MonthlyNewsletter | null;
+  monthlyNoticeClass?: string;
   /** 시험 공통 총평 */
   overview: string | null;
   /**

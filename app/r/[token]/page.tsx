@@ -1,3 +1,4 @@
+import {loadReportNewsletter} from '@/lib/monthly-newsletter-store';
 import type {PlacementReportFeedback} from '@/lib/placement-report-feedback';
 import AcademyLogo from "@/components/AcademyLogo";
 import GenericReport from "@/components/GenericReport";
@@ -71,12 +72,13 @@ export default async function PublicReportPage({ params }: { params: Promise<{ t
     const overview = row.exam_id
       ? await getExamOverview(row.exam_id).catch(() => null)
       : null;
+    const monthlyNotice=await loadReportNewsletter(report,report.student.className??'');
     // 직원에게만 웹/A4 보기 전환과 '인쇄 · PDF 저장' 막대를 띄운다 — 학부모 화면에는 없다.
     return (
       <GenericReport
         report={report}
         keyFeedback={keyFeedback}
-        comments={publishedComments(overview, personal)}
+        comments={{...publishedComments(overview, personal),monthlyNotice,monthlyNoticeClass:report.student.className}}
         staffTools={staffViewing}
       />
     );

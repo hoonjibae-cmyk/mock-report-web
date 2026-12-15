@@ -1,3 +1,4 @@
+import MonthlyNewsletterReport from '@/components/MonthlyNewsletterReport';
 import PlacementLevelGuide from '@/components/PlacementLevelGuide';
 import type {PlacementReportFeedback} from '@/lib/placement-report-feedback';
 import A4GenericReport from "@/components/A4GenericReport";
@@ -604,6 +605,8 @@ export default function GenericReport({
             ) : null}
           </section>
         ) : null}
+
+        {report.examType==='monthly'&&comments?.monthlyNotice&&<div className="newsletter-web-wrap"><MonthlyNewsletterReport value={comments.monthlyNotice} className={comments.monthlyNoticeClass??report.student.className}/></div>}
 
         <footer className="report-footer">
           <div className="footer-brand">
