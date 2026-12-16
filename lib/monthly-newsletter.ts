@@ -45,6 +45,18 @@ export function newsletterPrintSections(value:MonthlyNewsletter){return newslett
  for(const line of section.text.split('\n')){for(let start=0;start<Math.max(1,line.length);start+=80){const part=line.slice(start,start+80);if(chunk.length+part.length>650||chunk.split('\n').length>=12){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);return chunks.map((text,i)=>({...section,title:section.title+(i?' (계속)':''),text}));
  });}
+export type NewsletterClass = {className: string; teacher: string; isSupport?: boolean};
+
+export function newsletterClassGroups(classes: NewsletterClass[]) {
+ const grouped = new Map<string, NewsletterClass[]>();
+ for (const item of classes) {
+  const key = teacherKey(item.teacher);
+  if (!grouped.has(key)) grouped.set(key, []);
+  grouped.get(key)!.push(item);
+ }
+ return [...grouped.values()];
+}
+
 export function newsletterClasses(displayName:string,admin:boolean,classes:Array<{className:string;teacher:string}>){
  const key=(s:string)=>s.toLowerCase().replace(/\s+/g,'');
  return [...new Map(classes.filter(c=>c.className.trim()&&(admin||key(c.teacher)===key(displayName)&&!!key(displayName))).map(c=>[c.className.trim(),c])).values()].sort((a,b)=>a.className.localeCompare(b.className,'ko'));
