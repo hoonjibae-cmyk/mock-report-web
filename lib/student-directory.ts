@@ -307,6 +307,20 @@ export async function fetchClassRosters(classNames: string[]): Promise<RosterRes
   }
 }
 
+/** 월말 안내문 담당 반 조회용. 학생 명단 없이 기준일의 반 현황을 서버 안에서만 읽는다. */
+export async function fetchAssignmentBoard(date: string) {
+  const key = process.env.STUDENT_API_KEY;
+  if (!directoryConfigured() || !key) throw Error("학생카드 연동 설정이 필요합니다.");
+  const res = await fetch(`${base()}/api/reports/classes?date=${encodeURIComponent(date)}`, {
+    headers: { "x-api-key": key },
+    signal: AbortSignal.timeout(10_000),
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (!res.ok) throw Error("학생카드 반 현황을 불러오지 못했습니다.");
+  return res.json();
+}
+
 export interface ClassOption {
   className: string;
   /** 학생 관리 프로그램에 적힌 담임 이름 */
