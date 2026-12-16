@@ -1,3 +1,4 @@
+import {requireMonthlyNewsletter} from '@/lib/monthly-newsletter-store';
 import { NextResponse } from "next/server";
 import { authorizeApi } from "@/lib/api-auth";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -165,6 +166,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
     }
 
+    if(exam.examType==='monthly'){
+      const checked=await getSupabaseAdmin().from('student_reports').select('id,class_name').eq('exam_id',id).in('id',selections.map(s=>s.reportId));
+      if(checked.error)throw Error('발송 대상 반 정보를 확인하지 못했습니다.');
+      await requireMonthlyNewsletter(exam,(checked.data??[]).map(row=>row.class_name??''));
+    }
     const { lookup, targets } = await prepare(id);
     const resolved = resolveSelections(selections, targets, lookup.students);
     // 이미 보낸 성적표는 화면이 고르더라도 건너뛴다 — 다시 보내려면 allowResend 로 밝혀야 한다

@@ -24,9 +24,14 @@ export function validateNewsletter(value:unknown,month:string,teacher:string):Mo
  return {month,teacher,...out,...flags,bestStudents:names.join('\n'),awardCriteria:typeof v.awardCriteria==='string'?v.awardCriteria:''} as MonthlyNewsletter;
 }
 export function newsletterHasText(value:MonthlyNewsletter){return !!(value.announcement||value.bestStudents||value.nextGoals||value.bestCriteria||value.schedule);}
+export function newsletterMissing(value:MonthlyNewsletter|null|undefined):string[]{
+ if(!value)return ['월말 안내문 작성'];
+ return [!value.bestCriteria.trim()?'다음 달 BEST 학생 선발 기준':'',!value.schedule.trim()?'다음 달 학사일정':'',value.announcementEnabled&&!value.announcement.trim()?'담임 안내사항':'',value.nextGoalsEnabled&&!value.nextGoals.trim()?'다음 달 학습 목표':''].filter(Boolean);
+}
 export function selectPublishedNewsletter(store:NewsletterStore|null|undefined,month:string,className:string,examType:string){
  if(examType!=='monthly'||!className.trim())return null;
- const value=store?.classes?.[className.trim()]?.published;
+ const entry=store?.classes?.[className.trim()];
+ const value=entry?.draft??entry?.published;
  return value?.month===month&&newsletterHasText(value)?value:null;
 }
 export function newsletterSections(value:MonthlyNewsletter){
@@ -57,7 +62,7 @@ export function applyNewsletterChanges(store:NewsletterStore,allowed:Array<{clas
   const draft=validateNewsletter({...input.content as object,awardCriteria:previousAwardCriteria(previous,teacher)},input.month,teacher);
   if(input.action==='publish'&&((draft.announcementEnabled&&!draft.announcement)||(draft.nextGoalsEnabled&&!draft.nextGoals)))throw Error('활성화한 담임 안내사항과 학습 목표의 내용을 입력하거나 해당 항목을 비활성화해 주세요.');
   if(input.action==='publish'&&!newsletterHasText(draft))throw Error('공개할 안내 내용을 작성해 주세요.');
-  classes[name]={draft,published:input.action==='publish'?draft:classes[name]?.published??null,updatedAt:now};
+  classes[name]={draft,published:draft,updatedAt:now};
  }
  return {classes};
 }
