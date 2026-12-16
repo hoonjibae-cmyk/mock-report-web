@@ -308,12 +308,12 @@ export default function OmrExamForm({ classOptions = [], classesMine = false, cl
                 placeholder="예: M4"
                 onChange={(e) => {
                   setLevelInput(e.target.value);
-                  setLevelTouched(e.target.value.trim() !== "");
+                  setLevelTouched(true);
                 }}
               />
               <small className="hint">
                 {levelTouched
-                  ? "적은 레벨을 씁니다. 지우면 반 이름에서 다시 읽습니다."
+                  ? "레벨을 직접 수정 중입니다. 입력한 내용을 모두 지운 뒤 새로 적을 수 있습니다."
                   : autoLevel
                     ? `고른 반 이름에서 읽었습니다(${selectedClasses[0]} → ${autoLevel}). 다르면 고쳐 적으세요.`
                     : "반을 고르면 반 이름에서 읽어 둡니다(‘M4 화목 R’ → M4)."}{" "}
