@@ -23,24 +23,41 @@ test('only the published notice for the exact month and class appears; editing d
 test('bulk saves are all-or-nothing, preserve other classes, and keep BEST names scoped to each class',()=>{
  const allowed=[{className:'M3A',teacher:'홍경지'},{className:'M3B',teacher:'홍경지'}],input={month:'2026-11',classes:['M3A','M3B'],action:'publish',content,bestStudents:{M3A:'학생A',M3B:'학생B'}};
  const saved=applyNewsletterChanges({classes:{}},allowed,input,'now');
- assert.equal(saved.classes.M3A.published?.bestStudents,'학생A');assert.equal(saved.classes.M3B.published?.bestStudents,'학생B');
+ assert.equal(saved.classes.M3A.published?.bestStudents,content.bestStudents);assert.equal(saved.classes.M3B.published?.bestStudents,content.bestStudents);
  const draft=applyNewsletterChanges(saved,allowed,{...input,classes:['M3A'],action:'save',content:{...content,announcement:'다시 쓴 초안'}},'later');
  assert.equal(draft.classes.M3A.published?.announcement,content.announcement);assert.equal(draft.classes.M3B,saved.classes.M3B);
  assert.throws(()=>applyNewsletterChanges(saved,allowed,{...input,classes:['M3A','다른반']},'later'));
  assert.equal(saved.classes.M3A.draft.announcement,content.announcement);
  const removed=applyNewsletterChanges(draft,allowed,{...input,classes:['M3A'],action:'unpublish'},'later');
- assert.equal(removed.classes.M3A.published,null);assert.equal(removed.classes.M3A.draft.announcement,'다시 쓴 초안');assert.equal(removed.classes.M3B.published?.bestStudents,'학생B');
+ assert.equal(removed.classes.M3A.published,null);assert.equal(removed.classes.M3A.draft.announcement,'다시 쓴 초안');assert.equal(removed.classes.M3B.published?.bestStudents,content.bestStudents);
 });
 test('input is bounded, empty sections are omitted and long notices are split without losing their contents',()=>{
  assert.throws(()=>validateNewsletter({...content,announcement:'x'.repeat(3001)},'2026-11','담임'));
  const long:MonthlyNewsletter={...notice,announcement:'학'.repeat(3000),bestStudents:'',schedule:Array.from({length:45},(_,i)=>`일정 ${i}`).join('\n')};
  const parts=newsletterPrintSections(long);assert.ok(parts.length>5);assert.ok(parts.every(s=>s.text.length<750));
  assert.equal(parts.filter(p=>p.key==='announcement').map(p=>p.text.replaceAll('\n','')).join(''),'학'.repeat(3000));
- assert.equal(parts.some(p=>p.key==='bestStudents'),false);assert.equal(parts.filter(p=>p.key==='schedule').map(p=>p.text).join('\n'),long.schedule);
+ assert.equal(parts.find(p=>p.key==='bestStudents')?.text,'-');assert.equal(parts.filter(p=>p.key==='schedule').map(p=>p.text).join('\n'),long.schedule);
 });
 test('A4 planning includes every published newsletter section and never puts it on other exam types',()=>{
  const report={examType:'monthly',growth:[],cohort:{},score:{},items:[],areas:[],contents:[]} as unknown as GenericReportData;
  const comments={overview:null,personal:null,keywords:[],monthlyNotice:notice};
  const plan=planA4Report(report,comments),keys=plan.pages.flat();assert.equal(keys.filter(k=>k.startsWith('newsletter-')).length,newsletterPrintSections(notice).length);
  assert.equal(planA4Report({...report,examType:'saturday'},comments).pages.flat().some(k=>k.startsWith('newsletter-')),false);
+});
+
+// 선택 항목과 담임 시상은 공개 결과를 기준으로 검증한다.
+test('optional sections and teacher awards retain publication rules',()=>{
+ const allowed=[{className:'A',teacher:'담임'},{className:'B',teacher:'담임'}];
+ const previous={classes:{Old:{draft:notice,published:{...notice,teacher:'담임',bestCriteria:'지난달 기준'},updatedAt:'2026-10-31'}}};
+ const input={month:'2026-11',classes:['A','B'],action:'publish',content:{...content,bestStudents:'학생1\n학생2',announcementEnabled:false,nextGoalsEnabled:false}};
+ const saved=applyNewsletterChanges({classes:{}},allowed,input,'now',previous);
+ assert.equal(saved.classes.A.published?.awardCriteria,'지난달 기준');
+ assert.equal(saved.classes.B.published?.bestStudents,'학생1\n학생2');
+ const sections=newsletterSections(saved.classes.A.published!);
+ assert.equal(sections.some(s=>s.key==='announcement'||s.key==='nextGoals'),false);
+ assert.match(sections.find(s=>s.key==='bestStudents')!.text,/지난달 기준/);
+ assert.throws(()=>applyNewsletterChanges(saved,allowed,{...input,content:{...input.content,announcement:'',announcementEnabled:true}},'later'));
+ assert.throws(()=>applyNewsletterChanges(saved,allowed,{...input,content:{...input.content,bestStudents:'1\n2\n3'}},'later'));
+ const missing=applyNewsletterChanges(saved,allowed,{...input,content:{...input.content,bestStudents:''}},'later');
+ assert.equal(newsletterSections(missing.classes.A.published!).find(s=>s.key==='bestStudents')?.text,'-');
 });

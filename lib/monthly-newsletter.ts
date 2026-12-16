@@ -1,4 +1,4 @@
-export type MonthlyNewsletter={month:string;teacher:string;announcement:string;bestStudents:string;nextGoals:string;bestCriteria:string;schedule:string};
+export type MonthlyNewsletter={month:string;teacher:string;announcement:string;bestStudents:string;nextGoals:string;bestCriteria:string;schedule:string;announcementEnabled?:boolean;nextGoalsEnabled?:boolean;awardCriteria?:string};
 export type NewsletterEntry={draft:MonthlyNewsletter;published:MonthlyNewsletter|null;updatedAt:string};
 export type NewsletterStore={classes:Record<string,NewsletterEntry>};
 export function monthKey(value:string){
@@ -6,12 +6,22 @@ export function monthKey(value:string){
  const date=new Date(value);return Number.isFinite(date.getTime())?new Date(date.getTime()+9*3600000).toISOString().slice(0,7):null;
 }
 export function nextMonth(month:string){const [year,m]=month.split('-').map(Number);return `${year+(m===12?1:0)}-${String(m===12?1:m+1).padStart(2,'0')}`;}
+export function previousMonth(month:string){const [year,m]=month.split('-').map(Number);return `${year-(m===1?1:0)}-${String(m===1?12:m-1).padStart(2,'0')}`;}
+const teacherKey=(name:string)=>name.trim().replace(/\s+/g,'').toLowerCase();
+export function previousAwardCriteria(store:NewsletterStore,teacher:string){
+ const published=Object.values(store.classes??{}).filter(e=>e.published&&teacherKey(e.published.teacher)===teacherKey(teacher)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+ return published[0]?.published?.bestCriteria??'';
+}
 export function newsletterKey(month:string){if(monthKey(month)!==month)throw Error('안내 대상 월을 확인해 주세요.');return 'monthly_newsletter_v1:'+month;}
 export function validateNewsletter(value:unknown,month:string,teacher:string):MonthlyNewsletter{
  if(!value||typeof value!=='object')throw Error('월말 안내문을 확인해 주세요.');
  const v=value as Record<string,unknown>,limits={announcement:3000,bestStudents:300,nextGoals:1000,bestCriteria:1000,schedule:2000},out:Record<string,string>={};
  for(const [key,max] of Object.entries(limits)){if(typeof v[key]!=='string'||v[key].length>max)throw Error(`안내문 입력 길이를 확인해 주세요. (${key}: ${max}자 이하)`);out[key]=(v[key] as string).trim();}
- return {month,teacher,...out} as MonthlyNewsletter;
+ const flags={announcementEnabled:v.announcementEnabled===undefined?!!out.announcement:v.announcementEnabled,nextGoalsEnabled:v.nextGoalsEnabled===undefined?!!out.nextGoals:v.nextGoalsEnabled};
+ if(typeof flags.announcementEnabled!=='boolean'||typeof flags.nextGoalsEnabled!=='boolean')throw Error('안내 항목의 활성화 여부를 확인해 주세요.');
+ const names=out.bestStudents.split('\n').map(n=>n.trim()).filter(Boolean);
+ if(names.length>2||names.some(n=>n.length>60))throw Error('BEST 학생은 이름을 한 줄에 한 명씩, 최대 두 명까지 입력해 주세요.');
+ return {month,teacher,...out,...flags,bestStudents:names.join('\n'),awardCriteria:typeof v.awardCriteria==='string'?v.awardCriteria:''} as MonthlyNewsletter;
 }
 export function newsletterHasText(value:MonthlyNewsletter){return !!(value.announcement||value.bestStudents||value.nextGoals||value.bestCriteria||value.schedule);}
 export function selectPublishedNewsletter(store:NewsletterStore|null|undefined,month:string,className:string,examType:string){
@@ -21,7 +31,8 @@ export function selectPublishedNewsletter(store:NewsletterStore|null|undefined,m
 }
 export function newsletterSections(value:MonthlyNewsletter){
  const current=Number(value.month.slice(5)),next=Number(nextMonth(value.month).slice(5));
- return [{key:'announcement',title:'담임 안내사항',text:value.announcement},{key:'bestStudents',title:`${current}월 BEST 학생`,text:value.bestStudents},{key:'nextGoals',title:`${next}월 학습 목표`,text:value.nextGoals},{key:'bestCriteria',title:`${next}월 BEST 학생 선발 기준`,text:value.bestCriteria},{key:'schedule',title:`${next}월 학사일정`,text:value.schedule}].filter(s=>s.text);
+ const award=value.bestStudents?(value.bestStudents+(value.awardCriteria?`\n\n선발 기준 · ${value.awardCriteria}`:'')):'-';
+ return [{key:'announcement',title:'담임 안내사항',text:value.announcementEnabled===false?'':value.announcement},{key:'bestStudents',title:`${current}월 BEST 학생`,text:award},{key:'nextGoals',title:`${next}월 학습 목표`,text:value.nextGoalsEnabled===false?'':value.nextGoals},{key:'bestCriteria',title:`${next}월 BEST 학생 선발 기준`,text:value.bestCriteria},{key:'schedule',title:`${next}월 학사일정`,text:value.schedule}].filter(s=>s.text);
 }
 /** Split prose before A4 layout planning; a long notice must never be squeezed into one page. */
 export function newsletterPrintSections(value:MonthlyNewsletter){return newsletterSections(value).flatMap(section=>{
@@ -33,14 +44,18 @@ export function newsletterClasses(displayName:string,admin:boolean,classes:Array
  const key=(s:string)=>s.toLowerCase().replace(/\s+/g,'');
  return [...new Map(classes.filter(c=>c.className.trim()&&(admin||key(c.teacher)===key(displayName)&&!!key(displayName))).map(c=>[c.className.trim(),c])).values()].sort((a,b)=>a.className.localeCompare(b.className,'ko'));
 }
-export function applyNewsletterChanges(store:NewsletterStore,allowed:Array<{className:string;teacher:string}>,input:{month:string;classes:string[];action:string;content:unknown;bestStudents?:Record<string,string>},now:string):NewsletterStore{
+export function applyNewsletterChanges(store:NewsletterStore,allowed:Array<{className:string;teacher:string}>,input:{month:string;classes:string[];action:string;content:unknown},now:string,previous:NewsletterStore={classes:{}}):NewsletterStore{
  newsletterKey(input.month);
  if(!Array.isArray(input.classes)||!input.classes.length||input.classes.length>100||input.classes.some(n=>typeof n!=='string'||!allowed.some(c=>c.className===n))||new Set(input.classes).size!==input.classes.length)throw Error('담당 반 중 적용할 반을 선택해 주세요.');
  if(!['save','publish','unpublish'].includes(input.action))throw Error('저장 방식을 확인해 주세요.');
+ const teachers=new Set(input.classes.map(name=>teacherKey(allowed.find(c=>c.className===name)!.teacher)));
+ if(teachers.size!==1||teachers.has(''))throw Error('같은 담임의 반끼리 선택해 주세요.');
  const classes={...(store.classes??{})};
  for(const name of input.classes){
   if(input.action==='unpublish'){if(classes[name])classes[name]={...classes[name],published:null,updatedAt:now};continue;}
-  const draft=validateNewsletter({...input.content as object,bestStudents:input.bestStudents?.[name]??''},input.month,allowed.find(c=>c.className===name)!.teacher);
+  const teacher=allowed.find(c=>c.className===name)!.teacher;
+  const draft=validateNewsletter({...input.content as object,awardCriteria:previousAwardCriteria(previous,teacher)},input.month,teacher);
+  if(input.action==='publish'&&((draft.announcementEnabled&&!draft.announcement)||(draft.nextGoalsEnabled&&!draft.nextGoals)))throw Error('활성화한 담임 안내사항과 학습 목표의 내용을 입력하거나 해당 항목을 비활성화해 주세요.');
   if(input.action==='publish'&&!newsletterHasText(draft))throw Error('공개할 안내 내용을 작성해 주세요.');
   classes[name]={draft,published:input.action==='publish'?draft:classes[name]?.published??null,updatedAt:now};
  }
