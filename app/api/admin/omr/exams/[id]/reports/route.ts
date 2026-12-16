@@ -1,3 +1,4 @@
+import {requireMonthlyNewsletter} from '@/lib/monthly-newsletter-store';
 import {freezePlacementReportImage} from '@/lib/placement-result-snapshot';
 import {requestPlacement,placementStatuses} from '@/lib/placement-service';
 import { enrollmentOf, isNewStudentScan, placementGrade, preferredSchedule } from "@/lib/placement-policy";
@@ -128,6 +129,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const body = await request.json().catch(() => ({}));
     const inputs: StudentInput[] = Array.isArray(body.students) ? body.students : [];
     const requestPin = body.pinRequired !== false;
+    await requireMonthlyNewsletter(exam,inputs.length?inputs.map(input=>input.className?.trim()??''):exam.classNames);
 
     // 국영수 모의고사는 전국 비교·문항 분류가 성적표의 핵심이라, 기준 자료 없이는
     // 만들지 않는다(3단계 업로드를 건너뛴 채 성적표가 나가는 것을 막는다).
