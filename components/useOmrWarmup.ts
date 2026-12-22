@@ -1,25 +1,47 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createReaderGate, retrySeconds, type ReaderStatus } from "@/lib/omr-reader-gate";
 
-/**
- * 화면에 들어온 순간 판독 서버를 미리 깨운다.
- *
- * 작은 요금제의 판독 서버는 15분 놀면 잠들고, 깨우는 데 1분쯤 걸린다. 사람은
- * 접속하자마자 답안지를 뽑지 않는다 — 시험을 고르고 설정을 확인하고 인쇄 매수를
- * 세는 시간이 있다. 그 시간에 서버를 깨워 두면, 정작 버튼을 누를 때는 기다림이
- * 없다.
- *
- * 결과는 쓰지 않는다. 실패해도 화면에 아무 표시를 하지 않는 것이 맞다 —
- * 사용자가 시킨 일이 아니고, 정작 필요한 순간에는 다시 부르기 때문이다.
- */
-export function useOmrWarmup(enabled: boolean = true) {
+export function useOmrWarmup(enabled = true) {
+  const ref = useRef<ReturnType<typeof createReaderGate> | null>(null);
+  const [status, setStatus] = useState<ReaderStatus>({ phase: "checking", message: "판독 서버 연결 확인 중" });
+  const [now, setNow] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    fetch("/api/admin/omr/warmup", { signal: controller.signal }).catch(() => {
-      // 깨우기 실패는 조용히 넘긴다
-    });
-    return () => controller.abort();
+    const gate = createReaderGate(async () => {
+      const response = await fetch("/api/admin/omr/warmup", {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(82000)]), cache: "no-store",
+      });
+      if (!response.ok) return { awake: false, status: response.status,
+        permanent: response.status === 401 || response.status === 403,
+        retryAfter: retrySeconds(response.headers.get("retry-after")) };
+      const data = await response.json();
+      return { ...data, awake: data.awake === true };
+    }, (next) => { setStatus(next); setNow(Date.now()); }, controller.signal);
+    ref.current = gate;
+    void gate.ready().catch(() => {});
+    return () => { controller.abort(); ref.current = null; };
   }, [enabled]);
+  useEffect(() => {
+    if (!status.until || status.until <= Date.now()) return;
+    const until = status.until;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= until) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [status.until]);
+  function gate() {
+    if (!ref.current) throw new Error("스캔 화면을 다시 열어 주세요.");
+    return ref.current;
+  }
+  return {
+    status,
+    seconds: status.until ? Math.max(0, Math.ceil((status.until - now) / 1000)) : 0,
+    ready: () => gate().ready(),
+    retry: () => { void gate().ready(true).catch(() => {}); },
+    submit: (send: () => Promise<Response>) => gate().submit(send),
+  };
 }

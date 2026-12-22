@@ -3,7 +3,7 @@ import {pendingPdfs} from "@/lib/recoverable-scans";
 import { NextResponse } from "next/server";
 import { authorizeApi } from "@/lib/api-auth";
 import { compactMark, toChoices, type MarkValue } from "@/lib/omr-answers";
-import { readScans } from "@/lib/omr-api";
+import { readScans, ReaderLimitedError } from "@/lib/omr-api";
 import { sheetSpecFor } from "@/lib/omr-exams";
 import { getVisibleExam } from "@/lib/exam-access";
 import { essayCountOf } from "@/lib/omr-scoring";
@@ -403,6 +403,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       previewMissing,
     });
   } catch (error) {
+    if (error instanceof ReaderLimitedError) {
+      const headers = new Headers({ "X-OMR-Retry": "read", "Cache-Control": "no-store" });
+      if (error.retryAfter) headers.set("Retry-After", String(error.retryAfter));
+      return NextResponse.json({ error: error.message }, { status: 429, headers });
+    }
     console.error(error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "스캔 판독 오류" },

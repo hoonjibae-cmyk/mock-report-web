@@ -1,9 +1,18 @@
+import { retrySeconds } from "./omr-reader-gate";
 // Python OMR API(무상태) 클라이언트.
 // 환경변수: OMR_API_URL(예: https://omr-api-xxxx.onrender.com), OMR_API_KEY
 
 import type { OmrSheetSpec } from "@/lib/omr-types";
 
 /** 설정 누락은 사용자가 직접 고칠 수 있으므로, 코드 오류와 구분해 안내한다. */
+export class ReaderLimitedError extends Error {
+  readonly retryAfter: number;
+  constructor(after: string | null) {
+    super("판독 서버 요청 제한(429). 잠시 후 다시 시도해 주세요.");
+    this.retryAfter = retrySeconds(after);
+  }
+}
+
 export class OmrApiNotConfiguredError extends Error {
   constructor() {
     super(
@@ -147,7 +156,7 @@ export async function readScans(
   if (!res.ok) {
     if(res.status===429){
       console.error("OMR /read 429",{retryAfter:res.headers.get("retry-after"),ray:res.headers.get("cf-ray"),server:res.headers.get("server")});
-      throw Error("판독 서버가 요청을 일시 제한했습니다(429). 잠시 후 ‘미판독 PDF 찾기’에서 보관본을 확인해 주세요.");
+      throw new ReaderLimitedError(res.headers.get("retry-after"));
     }
     throw new Error(await apiErrorMessage(res, "OMR 판독 실패"));
   }
@@ -157,6 +166,9 @@ export async function readScans(
 export interface OmrPingResult {
   /** 판독 서버가 응답했는가 */
   awake: boolean;
+  status?: number;
+  permanent?: boolean;
+  retryAfter?: number;
   /** 배포된 판독기 버전 — 고친 내용이 반영됐는지 확인용 */
   version?: string;
   /** 응답하지 않은 이유(사람이 읽을 문장) */
@@ -176,7 +188,7 @@ export async function pingOmrApi(): Promise<OmrPingResult> {
   try {
     base = apiBase();
   } catch {
-    return { awake: false, error: "OMR_API_URL이 설정되어 있지 않습니다." };
+    return { awake: false, permanent: true, error: "OMR_API_URL이 설정되어 있지 않습니다." };
   }
   try {
     const res = await fetch(`${base}/health`, {
@@ -184,8 +196,11 @@ export async function pingOmrApi(): Promise<OmrPingResult> {
       signal: AbortSignal.timeout(75_000),
       cache: "no-store",
     });
-    if (!res.ok) return { awake: false, error: `판독 서버가 ${res.status}로 답했습니다.` };
-    const body = (await res.json()) as { version?: string };
+    if (!res.ok) return { awake: false, status: res.status,
+      retryAfter: retrySeconds(res.headers.get("retry-after")),
+      permanent: [401,403,404].includes(res.status), error: `판독 서버가 ${res.status}로 답했습니다.` };
+    const body = (await res.json()) as { version?: string; ok?: boolean; service?: string };
+    if (body.ok !== true || body.service !== "omr-api") return { awake: false };
     return { awake: true, version: body.version };
   } catch (error) {
     return {

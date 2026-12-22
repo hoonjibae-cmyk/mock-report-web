@@ -162,7 +162,8 @@ export default function OmrScanReview({
   studentNames = {},
 }: Props) {
   // 이 화면에서 답안지를 뽑고 스캔을 올린다. 들어온 김에 판독 서버를 깨워 둔다.
-  useOmrWarmup(Boolean(exam));
+  const reader = useOmrWarmup(Boolean(exam) && canEdit);
+  const waiting = ["checking", "starting", "waiting"].includes(reader.status.phase);
 
   const [scans, setScans] = useState<OmrScan[]>(initialScans);
   // 올린 사람 범위 — 여러 직원이 나눠 올린 시험에서는 내가 올린 답안지를 먼저 본다
@@ -431,6 +432,8 @@ export default function OmrScanReview({
     files: File[],
     onStage: (stage: string) => void,
   ): Promise<BatchResult> {
+    onStage("판독 서버 준비 확인 중");
+    await reader.ready();
     const big = files.filter((f) => f.size > DIRECT_BODY_LIMIT);
     const small = files.filter((f) => f.size <= DIRECT_BODY_LIMIT);
 
@@ -466,10 +469,10 @@ export default function OmrScanReview({
     const form = new FormData();
     for (const file of small) form.append("files", file);
     if (storagePaths.length > 0) form.append("storagePaths", JSON.stringify(storagePaths));
-    const res = await fetch(`/api/admin/omr/exams/${exam?.id}/scans`, {
+    const res = await reader.submit(() => fetch(`/api/admin/omr/exams/${exam?.id}/scans`, {
       method: "POST",
       body: form,
-    });
+    }));
     if (res.status === 413) {
       throw new Error(
         "파일이 너무 커서 서버가 받지 못했습니다. 스캔 해상도를 낮추거나 파일을 나눠 올려 주세요.",
@@ -486,7 +489,8 @@ export default function OmrScanReview({
     try{
       const body=new FormData();
       body.set("recoverPdf",name);
-      const res=await fetch(`/api/admin/omr/exams/${exam.id}/scans`,{method:"POST",body});
+      const send=()=>fetch(`/api/admin/omr/exams/${exam.id}/scans`,{method:"POST",body});
+      const res=name ? await reader.submit(send) : await send();
       const data=await res.json();
       if(!res.ok)throw Error(data.error||"보관함 확인 실패");
       if(!name){
@@ -544,6 +548,9 @@ export default function OmrScanReview({
         tally.essayImageMissingFiles.push(...(data.essayImageMissingFiles ?? []));
         tally.previewMissing += data.previewMissing ?? 0;
         done += batch.length;
+        // A later failure must not resubmit the completed batches.
+        setScans(data.scans ?? []);
+        setPicked(prev => prev.filter(file => !batch.includes(file)));
       }
 
       setScans(latest.scans ?? []);
@@ -569,6 +576,7 @@ export default function OmrScanReview({
       }
       await loadSummary();
     } catch (err) {
+      setMessage("");
       setError(err instanceof Error ? err.message : "판독 중 오류가 발생했습니다.");
     } finally {
       setUploading(false);
@@ -788,6 +796,16 @@ export default function OmrScanReview({
             </div>
           </div>
 
+          <div style={{margin:"0 0 14px",padding:"12px 16px",borderRadius:10,
+            background:reader.status.phase==="ready"?"#edf8f2":reader.status.phase==="failed"?"#fff1ed":"#eef4fb",
+            color:reader.status.phase==="ready"?"#155d44":reader.status.phase==="failed"?"#933721":"#20446e"}}>
+            <strong role="status">{reader.status.message}</strong>
+            {reader.seconds>0 && <span> · {reader.seconds}초 남음</span>}
+            {uploading && waiting && <div>서버가 준비되면 자동으로 진행합니다. 이 화면을 열어 두세요.</div>}
+            {!uploading && !waiting && reader.status.phase!=="ready" &&
+              <button type="button" className="button tiny secondary" style={{marginLeft:12}}
+                disabled={reader.seconds>0} onClick={()=>{setError("");reader.retry();}}>연결 다시 확인</button>}
+          </div>
           <button className="button secondary" type="button" disabled={uploading} onClick={()=>recoverPdf()}>미판독 PDF 찾기</button>
           {pendingPdfs.map(file=><p key={file}>{file.slice(11)} <button type="button" className="button secondary" disabled={uploading} onClick={()=>recoverPdf(file)}>보관본 판독</button></p>)}
           <div
@@ -905,10 +923,10 @@ export default function OmrScanReview({
             className="button primary"
             style={{ marginTop: 14 }}
             onClick={upload}
-            disabled={uploading || picked.length === 0}
+            disabled={uploading || picked.length === 0 || (reader.status.phase==="failed" && reader.seconds>0)}
           >
             {uploading
-              ? "판독 중…"
+              ? (waiting ? "서버 준비 대기 중…" : "처리 중…")
               : picked.length > 0
                 ? `${picked.length}장 업로드 · 판독`
                 : "업로드 · 판독"}
