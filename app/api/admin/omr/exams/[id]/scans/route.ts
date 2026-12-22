@@ -191,7 +191,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const recovery=form.get("recoverPdf");
     if(typeof recovery==="string"){
       const {data,error}=await getSupabaseAdmin().storage.from(SCAN_BUCKET).list(id,{
-        search:".pdf",limit:1000,sortBy:{column:"updated_at",order:"desc"}
+        limit:1000,sortBy:{column:"updated_at",order:"desc"}
       });
       if(error)throw Error("보관함을 확인하지 못했습니다.");
       const pending=pendingPdfs(id,data??[],await listScans(id));
