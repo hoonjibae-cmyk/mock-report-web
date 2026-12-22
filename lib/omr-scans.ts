@@ -249,7 +249,7 @@ export interface UpsertScanInput {
  * 다시 올린 경우다. 이름만 같은 다른 파일은 새 행이 된다(여러 직원의 스캐너가
  * 같은 기본 파일명을 붙여도 서로 덮어쓰지 않는다).
  */
-export async function upsertScans(inputs: UpsertScanInput[]): Promise<OmrScan[]> {
+export async function upsertScans(inputs: UpsertScanInput[], insertOnly=false): Promise<OmrScan[]> {
   if (inputs.length === 0) return [];
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
@@ -274,7 +274,7 @@ export async function upsertScans(inputs: UpsertScanInput[]): Promise<OmrScan[]>
         status: input.status ?? "pending",
         read_error: input.readError ?? null,
       })),
-      { onConflict: "exam_id,content_hash" },
+      { onConflict: "exam_id,content_hash", ignoreDuplicates:insertOnly },
     )
     .select(SELECT);
   if (error) throw new Error(`판독 결과 저장 실패 — ${describeDbError(error.message)}`);

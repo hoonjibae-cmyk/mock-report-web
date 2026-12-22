@@ -1,3 +1,5 @@
+import {getSupabaseAdmin} from "@/lib/supabase-admin";
+import {pendingPdfs} from "@/lib/recoverable-scans";
 import { NextResponse } from "next/server";
 import { authorizeApi } from "@/lib/api-auth";
 import { compactMark, toChoices, type MarkValue } from "@/lib/omr-answers";
@@ -10,6 +12,7 @@ import { idCandidateQuery, resolveStudentId } from "@/lib/id-resolve";
 import { contentHashOf, hashTag, pageHash } from "@/lib/scan-identity";
 import { lookupStudents } from "@/lib/student-directory";
 import {
+  SCAN_BUCKET,
   downloadScanFile,
   listScans,
   upsertScans,
@@ -185,6 +188,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }
     }
 
+    const recovery=form.get("recoverPdf");
+    if(typeof recovery==="string"){
+      const {data,error}=await getSupabaseAdmin().storage.from(SCAN_BUCKET).list(id,{
+        search:".pdf",limit:1000,sortBy:{column:"updated_at",order:"desc"}
+      });
+      if(error)throw Error("보관함을 확인하지 못했습니다.");
+      const pending=pendingPdfs(id,data??[],await listScans(id));
+      if(!recovery)return NextResponse.json({pending});
+      if(!pending.includes(recovery)||direct.length||storagePaths.length)
+        return NextResponse.json({error:"이미 처리했거나 복구 대상이 아닙니다. 목록을 다시 확인해 주세요."},{status:409});
+      storagePaths=[{path:id+"/"+recovery,filename:recovery.slice(11)}];
+    }
     const files: File[] = [...direct];
     // 파일 내용의 해시 — 답안지 행의 열쇠이자 보관함 경로의 꼬리표. 파일명은 스캐너가
     // 사람이 달라도 같은 이름을 붙이므로 열쇠가 될 수 없다.
@@ -199,6 +214,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           { status: 400 },
         );
       }
+      if(recovery && hashTag(contentHashOf(buffer))!==String(recovery).slice(0,10))
+        throw Error("보관된 PDF의 내용이 변경되었습니다.");
       files.push(
         new File([new Uint8Array(buffer)], entry.filename, { type: contentTypeFor(entry.filename) }),
       );
@@ -369,7 +386,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
 
     await resolveTrailingIds(rows);
-    await upsertScans(rows);
+    if(recovery && (!read.results.length||read.problems?.length))throw Error("PDF 일부를 읽지 못해 저장하지 않았습니다. 원본을 확인해 주세요.");
+    await upsertScans(rows,Boolean(recovery));
     const scans = await listScans(id);
     const storageSkipped = [...paths.values()].every((path) => path === null);
 

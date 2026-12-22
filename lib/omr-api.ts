@@ -145,6 +145,10 @@ export async function readScans(
     body: form,
   });
   if (!res.ok) {
+    if(res.status===429){
+      console.error("OMR /read 429",{retryAfter:res.headers.get("retry-after"),ray:res.headers.get("cf-ray"),server:res.headers.get("server")});
+      throw Error("판독 서버가 요청을 일시 제한했습니다(429). 잠시 후 ‘미판독 PDF 찾기’에서 보관본을 확인해 주세요.");
+    }
     throw new Error(await apiErrorMessage(res, "OMR 판독 실패"));
   }
   return (await res.json()) as ReadScansResult;
