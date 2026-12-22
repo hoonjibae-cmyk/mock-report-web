@@ -1236,7 +1236,7 @@ export default function OmrReportBuilder({
                             onClick={() => void loadStudents(scan)}
                             title="이 학생의 정보만 다시 조회합니다. 답안과 검수 상태는 유지됩니다.">
                             {refreshingId === scan.id ? "조회 중…" : "학생 정보 다시 불러오기"}
-                          </button>
+                          </button>}
                           {isPlacement ? renderEnrollment(scan) : null}
                         </td>
                         <td>
