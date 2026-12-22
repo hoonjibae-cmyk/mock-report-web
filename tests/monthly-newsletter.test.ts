@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {monthKey,nextMonth,newsletterClasses,newsletterKey,validateNewsletter,selectPublishedNewsletter,newsletterPrintSections,newsletterSections,applyNewsletterChanges,newsletterMissing,type MonthlyNewsletter} from '../lib/monthly-newsletter';
+import {classNewsletterMissing,previousAwardCriteria,monthKey,nextMonth,newsletterClasses,newsletterKey,validateNewsletter,selectPublishedNewsletter,newsletterPrintSections,newsletterSections,applyNewsletterChanges,newsletterMissing,type MonthlyNewsletter} from '../lib/monthly-newsletter';
 import {planA4Report} from '../lib/a4-report-plan';
 import type {GenericReportData} from '../lib/omr-report-types';
 const content={announcement:'학부모님께 안내드립니다.',bestStudents:'김예시 학생 · 축하합니다.',nextGoals:'문법 적용 연습',bestCriteria:'풀이 근거를 꼼꼼하게 표시한 학생',schedule:'12월 24~27일 겨울방학\n12월 28일 겨울학기 개강'};
@@ -68,4 +68,34 @@ test('required fields warn before progression, while optional awards may be empt
  assert.deepEqual(newsletterMissing({...notice,announcementEnabled:true,announcement:''}),['담임 안내사항']);
  assert.deepEqual(newsletterMissing({...notice,announcementEnabled:false,announcement:''}),[]);
  assert.deepEqual(newsletterMissing(null),['월말 안내문 작성']);
+});
+
+test('monthly opt-out keeps class drafts, skips only selected checks and is reversible',()=>{
+ const allowed=['A','B','C'].map(className=>({className,teacher:'T'}));
+ const base={month:'2026-11',classes:['A'],action:'save',content};
+ const before=applyNewsletterChanges({classes:{}},allowed,base,'1');
+ const off=applyNewsletterChanges(before,allowed,{...base,classes:['A','B'],content:{enabled:false}},'2');
+ for(const name of ['A','B']){
+  assert.deepEqual(classNewsletterMissing(off,base.month,name),[]);
+  assert.equal(selectPublishedNewsletter(off,base.month,name,'monthly'),null);
+  assert.deepEqual(newsletterPrintSections(off.classes[name].draft),[]);
+ }
+ assert.equal(off.classes.A.draft.schedule,content.schedule);
+ assert.equal(off.classes.B.draft.schedule,'');
+ assert.equal(previousAwardCriteria(off,'T'),'');
+ assert.deepEqual(classNewsletterMissing(off,base.month,'C'),['월말 안내문 작성']);
+ assert.deepEqual(classNewsletterMissing(off,'2026-12','A'),['월말 안내문 작성']);
+ const on=applyNewsletterChanges(off,allowed,base,'3');
+ assert.ok(selectPublishedNewsletter(on,base.month,'A','monthly'));
+ assert.throws(()=>applyNewsletterChanges(off,allowed,{...base,classes:['D'],content:{enabled:false}},'4'));
+});
+test('next-month fields are independent and excluded in print and web',()=>{
+ const award=validateNewsletter({...content,bestCriteriaEnabled:false,scheduleEnabled:false},notice.month,'T');
+ assert.deepEqual(newsletterMissing({...award,bestCriteria:'',schedule:''}),[]);
+ assert.deepEqual(newsletterMissing({...award,scheduleEnabled:true,schedule:''}),['다음 달 학사일정']);
+ for(const sections of [newsletterSections(award),newsletterPrintSections(award)]){
+  assert.ok(sections.some(s=>s.key==='bestStudents'));
+  assert.ok(!sections.some(s=>s.key==='schedule'||s.key==='bestCriteria'));
+ }
+ assert.throws(()=>validateNewsletter({...content,enabled:'false'},notice.month,'T'));
 });
