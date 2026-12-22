@@ -191,22 +191,30 @@ export default function OmrReportBuilder({
    * 같은 재원생이면 선생님이 고른다. 이미 맞춰 둔 신규생은 그 열쇠(카드번호 또는 sc<학생ID>)로
    * 다시 찾는다.
    */
-  async function loadStudents() {
-    const pendingNewcomers = reviewed.filter(
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const manualFields = useRef<Record<string, Partial<Draft>>>({});
+  async function loadStudents(target?: OmrScan) {
+    if (directoryLoading || matching || loading) return;
+    const scope = target ? [target] : reviewed;
+    const pendingNewcomers = scope.filter(
       (scan) => isPlacement && isNewStudentScan(scan) && !(scan.studentKey ?? "").trim(),
     );
     const idOf = (scan: OmrScan) => (scan.studentId ?? "").trim();
     // 신규생도 수험번호 칸의 숫자로 학생 관리 프로그램에 물어본다 — 4자리는 전화번호일 수도 있어 양쪽으로
     const newcomerNumbers = pendingNewcomers.filter((scan) => newcomerIdKind(scan.studentId) !== null).map(idOf);
     const numbers = [
-      ...reviewed
+      ...scope
         .filter((scan) => !pendingNewcomers.includes(scan))
         .map((scan) => scanKey(scan))
         .filter((v): v is string => Boolean(v)),
       ...newcomerNumbers,
     ];
     const suffixes = pendingNewcomers.filter((scan) => newcomerIdKind(scan.studentId) === "phone").map(idOf);
-    if (numbers.length === 0 && suffixes.length === 0) return;
+    if (numbers.length === 0 && suffixes.length === 0) {
+      setError("검수 화면에서 수험번호를 먼저 확인해 주세요.");
+      return;
+    }
+    setRefreshingId(target?.id ?? null);
     setDirectoryLoading(true);
     setError("");
     setMessage("");
@@ -234,13 +242,15 @@ export default function OmrReportBuilder({
       const found = (data.students ?? {}) as Record<string, DirectoryInfo>;
       const phoneMatches = (data.phoneMatches ?? {}) as Record<string, DirectoryInfo[]>;
       const infoOf = (scan: OmrScan) => (pendingNewcomers.includes(scan) ? undefined : found[scanKey(scan) ?? ""]);
-      const filled = reviewed.filter((scan) => infoOf(scan)).length;
+      const filled = scope.filter((scan) => infoOf(scan)).length;
       setDrafts((prev) => {
         const next = { ...prev };
-        for (const scan of reviewed) {
+        for (const scan of scope) {
           const info = infoOf(scan);
           if (!info) continue;
-          next[scan.id] = mergeDraft(next[scan.id] ?? draftFor(scan), info, scan);
+          next[scan.id] = target
+            ? { ...mergeDraft(next[scan.id] ?? draftFor(scan), info, scan, true), ...manualFields.current[scan.id] }
+            : mergeDraft(next[scan.id] ?? draftFor(scan), info, scan);
         }
         return next;
       });
@@ -267,7 +277,18 @@ export default function OmrReportBuilder({
         else several += 1;
       }
       setCandidates((prev) => ({ ...prev, ...nextCandidates }));
-      for (const [scan, sure] of sureMatches) await matchNewcomer(scan, sure);
+      for (const [scan, sure] of sureMatches) {
+        const success = await matchNewcomer(scan, sure, Boolean(target));
+        if (!success) return;
+      }
+      if (target) {
+        const count = nextCandidates[target.id]?.length ?? 0;
+        setMessage(filled || sureMatches.length
+          ? "학생 정보를 다시 불러왔습니다. 직접 수정한 항목은 유지했습니다."
+          : count ? "후보를 확인하고 학생을 선택해 주세요."
+          : "학생을 찾지 못했습니다. 아카에 방금 등록했다면 동기화 후 다시 불러오세요. 답안지와 검수 상태는 유지됩니다.");
+        return;
+      }
 
       const missing: string[] = Array.isArray(data.missing) ? data.missing : [];
       const newcomerIds = new Set(newcomerNumbers);
@@ -298,6 +319,7 @@ export default function OmrReportBuilder({
     } catch (err) {
       setError(err instanceof Error ? err.message : "학생 정보 조회 중 오류가 발생했습니다.");
     } finally {
+      setRefreshingId(null);
       setDirectoryLoading(false);
     }
   }
@@ -308,7 +330,7 @@ export default function OmrReportBuilder({
    * 열쇠(카드번호 또는 sc<학생ID>)를 답안지에 저장해 두어야, 성적표·반배정 요청이
    * 전화번호 뒤 4자리가 아니라 그 학생을 가리킨다. 고른 학생의 정보로 칸을 채운다.
    */
-  async function matchNewcomer(scan: OmrScan, candidate: DirectoryInfo | null) {
+  async function matchNewcomer(scan: OmrScan, candidate: DirectoryInfo | null, preserveManual = false) {
     setMatching(scan.id);
     try {
       const res = await fetch(`/api/admin/omr/scans/${scan.id}`, {
@@ -321,10 +343,16 @@ export default function OmrReportBuilder({
       const updated = data.scan as OmrScan;
       setScans((prev) => prev.map((s) => (s.id === scan.id ? updated : s)));
       if (candidate) {
-        setDrafts((prev) => ({ ...prev, [scan.id]: mergeDraft(prev[scan.id] ?? draftFor(scan), candidate, scan, true) }));
+        if (!preserveManual) delete manualFields.current[scan.id];
+        setDrafts((prev) => ({ ...prev, [scan.id]: {
+          ...mergeDraft(prev[scan.id] ?? draftFor(scan), candidate, scan, true),
+          ...(preserveManual ? manualFields.current[scan.id] : {}),
+        } }));
       }
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "학생을 맞추는 중 오류가 발생했습니다.");
+      return false;
     } finally {
       setMatching(null);
     }
@@ -378,7 +406,7 @@ export default function OmrReportBuilder({
     if (list.length === 0) {
       return kind === "number"
         ? `학생 관리 프로그램에서 수험번호 ${digits}인 학생을 찾지 못함 — 아카에 만들어 둔 수험번호가 맞는지 확인한 뒤 다시 불러오세요`
-        : `응시반에서 전화번호 뒤 4자리 ${digits}인 학생도, 수험번호 ${digits}인 학생도 찾지 못함 — 학생 관리 프로그램에 응시반으로 등록한 뒤 다시 불러오세요`;
+        : `응시반에서 전화번호 뒤 4자리 ${digits}인 학생도, 수험번호 ${digits}인 학생도 찾지 못함 — 응시반 등록과 아카 동기화 후 위의 ‘학생 정보 다시 불러오기’를 누르세요. 답안지 재업로드는 필요 없습니다.`;
     }
     if (list.length === 1) {
       // 하나뿐인데 자동으로 안 맞춘 것 — 재원생(형제일 수 있음)이거나 재원 여부를 모르는 학생이다
@@ -393,7 +421,7 @@ export default function OmrReportBuilder({
   function renderEnrollment(scan: OmrScan) {
     const read = enrollmentRead(scan);
     const current: Enrollment = enrollmentOf(scan.enrollment) ?? "재원생";
-    const busy = matching === scan.id;
+    const busy = Boolean(matching) || directoryLoading || loading;
     const list = candidates[scan.id];
     const matchedKey = (scan.studentKey ?? "").trim();
     const matched = list?.find((c) => c.reportKey === matchedKey) ?? null;
@@ -537,6 +565,7 @@ export default function OmrReportBuilder({
   }
 
   function setDraft(scanId: string, patch: Partial<Draft>) {
+    manualFields.current[scanId] = { ...manualFields.current[scanId], ...patch };
     setDrafts((prev) => ({
       ...prev,
       [scanId]: { ...(prev[scanId] ?? EMPTY_DRAFT), ...patch },
@@ -960,8 +989,8 @@ export default function OmrReportBuilder({
                 <button
                   className="button secondary"
                   type="button"
-                  onClick={loadStudents}
-                  disabled={directoryLoading || reviewed.length === 0}
+                  onClick={() => void loadStudents()}
+                  disabled={directoryLoading || loading || !!matching || reviewed.length === 0}
                   title="수험번호로 학생 관리 프로그램에서 이름·학교·연락처를 불러옵니다"
                 >
                   {directoryLoading ? "불러오는 중…" : "학생 정보 불러오기"}
@@ -980,7 +1009,7 @@ export default function OmrReportBuilder({
                 <button
                   className="button primary"
                   onClick={()=>generate()}
-                  disabled={loading || !keyReady || !referenceReady || reviewed.length === 0}
+                  disabled={loading || directoryLoading || !!matching || !keyReady || !referenceReady || reviewed.length === 0}
                   title={!referenceReady ? "시험 기반 정보를 먼저 올려 주세요." : undefined}
                 >
                   {isPlacement?(loading?"반배정 요청 중…":"반배정 요청하기"):loading
@@ -1202,6 +1231,12 @@ export default function OmrReportBuilder({
                         <td>
                           <strong>{scan.studentId}</strong>
                           <span>{scan.filename}</span>
+                          {canCreate && <button type="button" className="button tiny secondary"
+                            disabled={directoryLoading || loading || !!matching}
+                            onClick={() => void loadStudents(scan)}
+                            title="이 학생의 정보만 다시 조회합니다. 답안과 검수 상태는 유지됩니다.">
+                            {refreshingId === scan.id ? "조회 중…" : "학생 정보 다시 불러오기"}
+                          </button>
                           {isPlacement ? renderEnrollment(scan) : null}
                         </td>
                         <td>
@@ -1276,7 +1311,7 @@ export default function OmrReportBuilder({
                               <button
                                 className="button small secondary"
                                 type="button"
-                                disabled={!canCreate || loading}
+                                disabled={!canCreate || loading || directoryLoading || !!matching}
                                 title="이 학생의 반배정만 요청합니다(다른 학생은 그대로)"
                                 onClick={() => generate(scan.id)}
                               >
