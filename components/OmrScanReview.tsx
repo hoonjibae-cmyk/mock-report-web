@@ -173,6 +173,7 @@ export default function OmrScanReview({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [pendingPdfs,setPendingPdfs]=useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(setupError);
   const [message, setMessage] = useState("");
@@ -479,6 +480,27 @@ export default function OmrScanReview({
     return data as BatchResult;
   }
 
+  async function recoverPdf(name=""){
+    if(!exam||uploading)return;
+    setUploading(true);setError("");setMessage(name?"보관된 PDF 판독 중…":"보관함 확인 중…");
+    try{
+      const body=new FormData();
+      body.set("recoverPdf",name);
+      const res=await fetch(`/api/admin/omr/exams/${exam.id}/scans`,{method:"POST",body});
+      const data=await res.json();
+      if(!res.ok)throw Error(data.error||"보관함 확인 실패");
+      if(!name){
+        setPendingPdfs(data.pending);
+        setMessage(`최근 24시간 동안 저장된 미판독 PDF ${data.pending.length}개 · 업로드 1분 후부터 조회됩니다.`);
+      }else{
+        setScans(data.scans);
+        setPendingPdfs(prev=>prev.filter(f=>f!==name));
+        setMessage(`보관함에서 ${data.read}장 판독 완료 · 검수 화면에서 확인해 주세요.`);
+      }
+    }catch(e){setMessage("");setError(e instanceof Error?e.message:"복구 실패");}
+    finally{setUploading(false);}
+  }
+
   async function upload() {
     if (picked.length === 0) {
       setError("업로드할 스캔 이미지를 선택해 주세요.");
@@ -766,6 +788,8 @@ export default function OmrScanReview({
             </div>
           </div>
 
+          <button className="button secondary" type="button" disabled={uploading} onClick={()=>recoverPdf()}>미판독 PDF 찾기</button>
+          {pendingPdfs.map(file=><p key={file}>{file.slice(11)} <button type="button" className="button secondary" disabled={uploading} onClick={()=>recoverPdf(file)}>보관본 판독</button></p>)}
           <div
             className={`dropzone${dragOver ? " over" : ""}${uploading ? " busy" : ""}`}
             onDragOver={(e) => {
