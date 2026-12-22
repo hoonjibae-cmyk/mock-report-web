@@ -1,12 +1,13 @@
 import {getSupabaseAdmin} from './supabase-admin';
-import {monthKey,newsletterKey,selectPublishedNewsletter,classNewsletterMissing,type NewsletterStore} from './monthly-newsletter';
+import {examNewsletterExcluded,monthKey,newsletterKey,selectPublishedNewsletter,classNewsletterMissing,type NewsletterStore} from './monthly-newsletter';
 import type {GenericReportData} from './omr-report-types';
-export async function requireMonthlyNewsletter(exam:{examType:string;examDate?:string|null;createdAt:string},classNames:string[]){
+export async function requireMonthlyNewsletter(exam:{examType:string;examDate?:string|null;createdAt:string;classNames?:string[]},classNames:string[]){
  if(exam.examType!=='monthly')return;
  const month=monthKey(exam.examDate??exam.createdAt);
  if(!month)throw Error('월말 안내문 대상 월을 확인해 주세요.');
- if(!classNames.length||classNames.some(n=>!n.trim()))throw Error('월말 안내문을 확인할 수 있도록 학생의 반을 지정해 주세요.');
  const store=(await readMonthlyNewsletters(month)).value;
+ if(examNewsletterExcluded(store,month,exam.classNames))return;
+ if(!classNames.length||classNames.some(n=>!n.trim()))throw Error('월말 안내문을 확인할 수 있도록 학생의 반을 지정해 주세요.');
  const missing=[...new Set(classNames.map(n=>n.trim()))].flatMap(name=>{
   const fields=classNewsletterMissing(store,month,name);
   return fields.length?[`${name}: ${fields.join(', ')}`]:[];
@@ -21,8 +22,10 @@ export async function readMonthlyNewsletters(month:string){
 export async function loadReportNewsletter(report:GenericReportData,className=report.student.className??''){
  if(report.examType!=='monthly'||!className.trim())return null;
  // Regenerating an old scorecard must not switch it to the generation month's notice.
- const result=await getSupabaseAdmin().from('exams').select('exam_date,created_at').eq('id',report.examId).single();
+ const result=await getSupabaseAdmin().from('exams').select('exam_date,created_at,class_names').eq('id',report.examId).single();
  if(result.error)throw Error('월말평가 안내 대상 월을 확인하지 못했습니다.');
  const month=monthKey(result.data.exam_date??result.data.created_at);if(!month)return null;
- return selectPublishedNewsletter((await readMonthlyNewsletters(month)).value,month,className,report.examType);
+ const store=(await readMonthlyNewsletters(month)).value;
+ if(examNewsletterExcluded(store,month,Array.isArray(result.data.class_names)?result.data.class_names:[]))return null;
+ return selectPublishedNewsletter(store,month,className,report.examType);
 }

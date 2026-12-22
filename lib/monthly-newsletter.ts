@@ -32,6 +32,13 @@ export function newsletterMissing(value:MonthlyNewsletter|null|undefined):string
  if(value.enabled===false)return [];
  return [value.bestCriteriaEnabled!==false&&!value.bestCriteria.trim()?'다음 달 BEST 학생 선발 기준':'',value.scheduleEnabled!==false&&!value.schedule.trim()?'다음 달 학사일정':'',value.announcementEnabled&&!value.announcement.trim()?'담임 안내사항':'',value.nextGoalsEnabled&&!value.nextGoals.trim()?'다음 달 학습 목표':''].filter(Boolean);
 }
+// Never infer an exemption for unassigned or mixed exams.
+export function examNewsletterExcluded(store:NewsletterStore|null|undefined,month:string,classes:readonly string[]=[]){
+ return classes.length>0&&classes.every(name=>{
+  const draft=store?.classes?.[name.trim()]?.draft;
+  return !!name.trim()&&draft?.month===month&&draft.enabled===false;
+ });
+}
 export function classNewsletterMissing(store:NewsletterStore,month:string,name:string){
  const draft=store.classes?.[name.trim()]?.draft;
  if(draft?.month===month&&draft.enabled===false)return [];
