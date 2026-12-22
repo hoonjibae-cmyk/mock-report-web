@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {classNewsletterMissing,previousAwardCriteria,monthKey,nextMonth,newsletterClasses,newsletterKey,validateNewsletter,selectPublishedNewsletter,newsletterPrintSections,newsletterSections,applyNewsletterChanges,newsletterMissing,type MonthlyNewsletter} from '../lib/monthly-newsletter';
+import {examNewsletterExcluded,classNewsletterMissing,previousAwardCriteria,monthKey,nextMonth,newsletterClasses,newsletterKey,validateNewsletter,selectPublishedNewsletter,newsletterPrintSections,newsletterSections,applyNewsletterChanges,newsletterMissing,type MonthlyNewsletter} from '../lib/monthly-newsletter';
 import {planA4Report} from '../lib/a4-report-plan';
 import type {GenericReportData} from '../lib/omr-report-types';
 const content={announcement:'학부모님께 안내드립니다.',bestStudents:'김예시 학생 · 축하합니다.',nextGoals:'문법 적용 연습',bestCriteria:'풀이 근거를 꼼꼼하게 표시한 학생',schedule:'12월 24~27일 겨울방학\n12월 28일 겨울학기 개강'};
@@ -98,4 +98,15 @@ test('next-month fields are independent and excluded in print and web',()=>{
   assert.ok(!sections.some(s=>s.key==='schedule'||s.key==='bestCriteria'));
  }
  assert.throws(()=>validateNewsletter({...content,enabled:'false'},notice.month,'T'));
+});
+
+test('only an explicit opt-out covering every exam class suppresses student class checks',()=>{
+ const off={draft:{...notice,enabled:false},published:null,updatedAt:'now'};
+ const store={classes:{A:off,B:off,C:{...off,draft:notice}}};
+ assert.equal(examNewsletterExcluded(store,notice.month,['A']),true);
+ assert.equal(examNewsletterExcluded(store,notice.month,['A','B']),true);
+ for(const names of [[],[''],['A','C'],['A','unknown']]){
+  assert.equal(examNewsletterExcluded(store,notice.month,names),false);
+ }
+ assert.equal(examNewsletterExcluded(store,'2026-12',['A']),false);
 });
