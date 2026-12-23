@@ -1,3 +1,4 @@
+import { editorValue } from "./comment-drafts";
 // 담임 의견(Phase B) 데이터 계층
 // - 시험 총평(응시생 공통): exams.overview_comment jsonb
 // - 학생별 개별 코멘트: student_reports.teacher_comment jsonb
@@ -247,6 +248,7 @@ export async function listCommentStudents(examId: string): Promise<CommentStuden
   const { data, error } = await supabase
     .from("student_reports")
     .select("id,student_key,student_name,school,report_data,teacher_comment,created_at")
+    .eq("is_active", true)
     .eq("exam_id", examId)
     .order("created_at", { ascending: false });
   if (error) throw new Error(`학생 목록을 불러오지 못했습니다: ${error.message}`);
@@ -288,7 +290,7 @@ export async function listCommentStudents(examId: string): Promise<CommentStuden
             })),
           }
         : null,
-      comment: parseTeacherComment(row.teacher_comment),
+      comment: parseTeacherComment(editorValue(row.teacher_comment)),
       reportData,
     });
   }

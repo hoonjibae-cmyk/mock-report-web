@@ -1,3 +1,4 @@
+import { reviewWarnings } from "@/lib/comment-drafts";
 import { NextResponse } from "next/server";
 import { authorizeApi } from "@/lib/api-auth";
 import { getReviewChannel } from "@/lib/app-settings";
@@ -49,6 +50,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       displayName: auth.user.displayName,
     });
     if ("error" in next) return NextResponse.json({ error: next.error }, { status: 409 });
+
+    if (action === "request" && exam.useTeacherComment) {
+      const { data, error } = await getSupabaseAdmin().from("student_reports")
+        .select("id,student_key,student_name,teacher_comment")
+        .eq("exam_id", id).eq("is_active", true).order("created_at", { ascending: false });
+      if (error) throw error;
+      const check = reviewWarnings(data ?? []);
+      if (body.preview === true) return NextResponse.json(check);
+      if (check.warning && JSON.stringify(body.confirmed) !== JSON.stringify(check.pending)) {
+        return NextResponse.json({ error: "개별 코멘트를 다시 확인한 뒤 요청해 주세요.\n" + check.warning }, { status: 409 });
+      }
+    }
+    if (body.preview === true) return NextResponse.json({ warning: "", pending: [] });
 
     const saved = await updateExamReview(id, next.review);
     const base = siteBaseUrl().replace(/\/$/, "");
@@ -172,6 +186,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         .maybeSingle();
       if (error) throw new Error(error.message);
       if (!row || row.exam_id !== id) return NextResponse.json({ error: "이 시험의 성적표가 아닙니다." }, { status: 404 });
+      if (row.teacher_comment?.autosave) {
+        return NextResponse.json({ error: "수정 중인 초안이 있습니다. 담임 의견 화면에서 먼저 확정해 주세요." }, { status: 409 });
+      }
       const comment = parseTeacherComment(row.teacher_comment);
       if (comment.status !== "final" || !comment.personalFinal) {
         return NextResponse.json({ error: "이 학생의 의견은 아직 확정되지 않았습니다. 담임 선생님이 확정한 뒤 고칠 수 있습니다." }, { status: 409 });

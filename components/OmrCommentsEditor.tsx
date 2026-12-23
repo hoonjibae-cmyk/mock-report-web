@@ -3,7 +3,9 @@
 import MonthlyNewsletterEditor from '@/components/MonthlyNewsletterEditor';
 import {monthKey} from '@/lib/monthly-newsletter';
 import TrendChart from "@/components/TrendChart";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createSaveQueue } from "@/lib/comment-save-queue";
 import Link from "next/link";
 import AcademyLogo from "@/components/AcademyLogo";
 import { EXAM_TYPE_LABELS, type OmrExam } from "@/lib/omr-types";
@@ -251,17 +253,74 @@ export default function OmrCommentsEditor({
   const [style, setStyle] = useState<CommentStyle>(initialOverview.style);
   const structured = style === "structured";
   const [students, setStudents] = useState<StudentRow[]>(initialStudents);
-  const [drafts, setDrafts] = useState<Record<string, TeacherComment>>({});
+  const router = useRouter();
+  const latest = useRef(new Map(initialStudents.map(r => [r.reportId, r.comment])));
+  const versions = useRef(new Map(initialStudents.map(r => [r.reportId, r.comment.updatedAt])));
+  const [states, setStates] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(setupError);
   const [message, setMessage] = useState("");
 
-  function commentFor(row: StudentRow): TeacherComment {
-    return drafts[row.reportId] ?? row.comment;
+  const [queue] = useState(() => createSaveQueue<TeacherComment>(
+    async (id, comment, publish) => {
+      const res = await fetch(`/api/admin/omr/comments/${id}`, {
+        method: "PUT", keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment, autosave: !publish, version: versions.current.get(id) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.comment) throw new Error(data.error || "저장하지 못했습니다.");
+      versions.current.set(id, data.comment.updatedAt);
+      return data.comment;
+    },
+    (id, comment, state, reason) => {
+      if (state !== "saving") {
+        latest.current.set(id, comment);
+        setStudents(prev => prev.map(r => r.reportId === id ? { ...r, comment } : r));
+      }
+      const label = state === "error" ? "저장 실패 · " + reason
+        : state === "saved" ? "" : state === "saving" ? "저장 중…" : "저장 대기";
+      setStates(prev => ({ ...prev, [id]: label }));
+    },
+  ));
+
+  useEffect(() => {
+    const flush = () => { void queue.flushAll(); };
+    const hide = () => { if (document.hidden) flush(); };
+    const leaving = (event: BeforeUnloadEvent) => {
+      if (!queue.dirty()) return;
+      flush();
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", leaving);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("beforeunload", leaving);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hide);
+      flush();
+    };
+  }, [queue]);
+
+  function navigate(event: { preventDefault(): void }, href: string) {
+    if (!queue.dirty()) return;
+    event.preventDefault();
+    void queue.flushAll().then(() => {
+      if (queue.dirty()) setError("저장되지 않은 개별 코멘트가 있습니다. 저장 상태를 확인해 주세요.");
+      else router.push(href);
+    });
+  }
+
+  function commentFor(row: StudentRow) {
+    return row.comment;
   }
 
   function setComment(row: StudentRow, patch: Partial<TeacherComment>) {
-    setDrafts((prev) => ({ ...prev, [row.reportId]: { ...commentFor(row), ...patch } }));
+    if (!canEdit) return;
+    const current = latest.current.get(row.reportId) ?? row.comment;
+    void queue.enqueue(row.reportId, { ...current, ...patch, status: "draft" });
   }
 
   async function draftOverview() {
@@ -354,7 +413,8 @@ export default function OmrCommentsEditor({
    * 반에서 서너 명이 "안 된다"던 것의 대부분이 이 부류였다. 두 번째도 실패하면 이유를 보인다.
    */
   async function requestDraft(row: StudentRow): Promise<void> {
-    const comment = commentFor(row);
+    const comment = latest.current.get(row.reportId) ?? row.comment;
+    if (comment !== row.comment && !needsDraft(comment)) return;
     let lastError: Error | null = null;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
@@ -394,6 +454,7 @@ export default function OmrCommentsEditor({
             text: draft?.text ?? existing?.text ?? "",
           };
         });
+        if ((latest.current.get(row.reportId)?.personalFinal ?? "") !== (comment.personalFinal ?? "")) return;
         setComment(row, { aiDraft: data.draft, personalFinal: data.draft, areaFeedback });
         return;
       } catch (err) {
@@ -466,38 +527,16 @@ export default function OmrCommentsEditor({
   }
 
   async function saveStudent(row: StudentRow) {
-    const comment = commentFor(row);
+    const comment = latest.current.get(row.reportId) ?? row.comment;
+    const text = comment.personalFinal?.trim() || null;
+    if (!text && !window.confirm("종합 평가가 비어 있습니다. 이 학생의 개별 의견을 성적표에서 내릴까요?")) return;
     setBusy(`save-${row.reportId}`);
     setError("");
     setMessage("");
     try {
-      const finalText = (comment.personalFinal ?? "").trim();
-      const res = await fetch(`/api/admin/omr/comments/${row.reportId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          comment: {
-            ...comment,
-            personalFinal: finalText || null,
-            status: finalText ? "final" : "draft",
-          },
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "저장하지 못했습니다.");
-      setStudents((prev) =>
-        prev.map((entry) =>
-          entry.reportId === row.reportId ? { ...entry, comment: data.comment } : entry,
-        ),
-      );
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[row.reportId];
-        return next;
-      });
-      setMessage(`${row.studentName} 학생의 담임 의견이 저장되었습니다.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "저장 중 오류가 발생했습니다.");
+      await queue.enqueue(row.reportId, {
+        ...comment, personalFinal: text, status: text ? "final" : "draft",
+      }, true);
     } finally {
       setBusy(null);
     }
@@ -514,7 +553,7 @@ export default function OmrCommentsEditor({
               <span>목동유쌤영어학원</span>
             </div>
           </div>
-          <Link className="button ghost" href="/admin/omr">← 시험 목록</Link>
+          <Link className="button ghost" onNavigate={e => navigate(e, "/admin/omr")} href="/admin/omr">← 시험 목록</Link>
         </header>
         <p className="form-error block">{error || "시험을 불러오지 못했습니다."}</p>
       </div>
@@ -536,9 +575,9 @@ export default function OmrCommentsEditor({
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <Link className="button ghost" href="/admin/omr">← 시험 목록</Link>
-          <Link className="button secondary" href={`/admin/omr/${exam.id}/reports`}>← 성적표 생성</Link>
-          <Link className="button secondary" href={`/admin/omr/${exam.id}/send`}>알림톡 발송 →</Link>
+          <Link className="button ghost" onNavigate={e => navigate(e, "/admin/omr")} href="/admin/omr">← 시험 목록</Link>
+          <Link className="button secondary" onNavigate={e => navigate(e, `/admin/omr/${exam.id}/reports`)} href={`/admin/omr/${exam.id}/reports`}>← 성적표 생성</Link>
+          <Link className="button secondary" onNavigate={e => navigate(e, `/admin/omr/${exam.id}/send`)} href={`/admin/omr/${exam.id}/send`}>알림톡 발송 →</Link>
         </div>
       </header>
 
@@ -683,7 +722,7 @@ export default function OmrCommentsEditor({
             <p className="eyebrow">개별</p>
             <h2>학생별 코멘트</h2>
             <p className="subtle">
-              {students.length}명 중 {doneCount}명 저장 완료 · 표기용 키워드는 성적표에 칩으로
+              {students.length}명 중 {doneCount}명 확정 · 입력을 멈추면 초안이 자동 저장됩니다. ‘확정 저장’을 눌러야 성적표에 반영됩니다. 표기용 키워드는 성적표에 칩으로
               노출되니 긍정적인 내용만, 문장 반영용 키워드는 노출되지 않으니 보완점을 자유롭게
               적어 주세요.
             </p>
@@ -727,10 +766,13 @@ export default function OmrCommentsEditor({
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {students.map((row) => {
               const comment = commentFor(row);
-              const dirty = Boolean(drafts[row.reportId]);
+              const state = states[row.reportId];
               return (
                 <article
                   key={row.reportId}
+                  onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) void queue.flush(row.reportId);
+                  }}
                   style={{ border: "1px solid #e1e7ef", borderRadius: 14, padding: 16 }}
                 >
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 10 }}>
@@ -746,10 +788,12 @@ export default function OmrCommentsEditor({
                         듣기 미응시 · 평균 적용
                       </span>
                     ) : null}
-                    {comment.status === "final" && !dirty ? (
-                      <span className="status-chip active">저장됨</span>
-                    ) : (
-                      <span className="status-chip inactive">미저장</span>
+                    <span role="status" className={state?.startsWith("저장 실패") ? "form-error" :
+                      !state && comment.status === "final" ? "status-chip active" : "status-chip inactive"}>
+                      {state || (comment.status === "final" ? "확정됨" : comment.updatedAt ? "초안 저장됨" : "미작성")}
+                    </span>
+                    {state?.startsWith("저장 실패") && (
+                      <button type="button" className="button tiny secondary" onClick={() => void queue.retry(row.reportId)}>다시 저장</button>
                     )}
                     {canEdit ? (
                       <div className="link-actions" style={{ marginLeft: "auto" }}>
@@ -767,7 +811,7 @@ export default function OmrCommentsEditor({
                           disabled={busy === `save-${row.reportId}`}
                           onClick={() => saveStudent(row)}
                         >
-                          저장
+                          확정 저장
                         </button>
                       </div>
                     ) : null}
@@ -842,7 +886,7 @@ export default function OmrCommentsEditor({
                       disabled={!canEdit}
                       rows={5}
                       style={{ width: "100%", resize: "vertical", lineHeight: 1.7 }}
-                      placeholder="AI 초안을 만들어 다듬거나, 직접 작성해 주세요. 저장하면 성적표에 바로 반영됩니다."
+                      placeholder="AI 초안을 만들어 다듬거나, 직접 작성해 주세요. 초안은 자동 저장되고 확정 후 성적표에 반영됩니다."
                       onChange={(e) => setComment(row, { personalFinal: e.target.value })}
                     />
                   </label>
