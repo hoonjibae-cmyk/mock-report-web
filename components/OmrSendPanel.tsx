@@ -251,25 +251,30 @@ export default function OmrSendPanel({
 
   async function requestReview() {
     if (!exam) return;
-    const again = review.status === "approved";
-    const ok = window.confirm(
-      (again
-        ? "이미 컨펌된 시험입니다. 다시 요청하면 컨펌이 풀리고 알림톡 발송이 다시 잠깁니다.\n"
-        : "") +
-        "운영진 슬랙 채널에 검토 요청을 보냅니다. 운영진이 컨펌하면 슬랙으로 알려 드리고 알림톡 발송이 열립니다.\n\n진행할까요?",
-    );
-    if (!ok) return;
+    const url = `/api/admin/omr/exams/${exam.id}/review`;
+    async function post(options: { preview: true } | { confirmed: string[] }) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "request", ...options }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "검토 요청을 보내지 못했습니다.");
+      return data;
+    }
     setReviewBusy(true);
     setReviewNotices([]);
     setError("");
     try {
-      const res = await fetch(`/api/admin/omr/exams/${exam.id}/review`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "request" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "검토 요청을 보내지 못했습니다.");
+      const check = await post({ preview: true });
+      const warning = check.warning
+        ? "개별 코멘트를 확인해 주세요.\n" + check.warning +
+          "\n\n초안은 성적표에 표시되지 않습니다. 기존 확정본이 있으면 그 글이 유지됩니다.\n취소 후 ‘담임 의견’에서 작성하거나 확정할 수 있습니다.\n\n"
+        : "";
+      const again = review.status === "approved"
+        ? "다시 요청하면 기존 컨펌이 풀리고 알림톡 발송이 잠깁니다.\n" : "";
+      if (!window.confirm(warning + again + "이대로 운영진 슬랙 채널에 검토 요청을 보낼까요?")) return;
+      const data = await post({ confirmed: check.pending });
       setReview(data.review);
       setReviewNotices(data.notices ?? []);
       setMessage("운영진에게 검토를 요청했습니다. 컨펌되면 슬랙으로 알려 드립니다.");
