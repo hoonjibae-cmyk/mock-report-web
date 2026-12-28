@@ -1,3 +1,5 @@
+import { getHandoffs } from "@/lib/report-handoff-store";
+import type { OmrExam } from "@/lib/omr-types";
 import {requireMonthlyNewsletter} from '@/lib/monthly-newsletter-store';
 import { NextResponse } from "next/server";
 import { authorizeApi } from "@/lib/api-auth";
@@ -27,11 +29,11 @@ export const maxDuration = 120;
 /** 한 번에 보낼 수 있는 최대 건수 — 실수로 전교생에게 나가는 것을 막는 안전선 */
 const SEND_MAX = 300;
 
-async function loadReports(examId: string): Promise<SendReportRow[]> {
+async function loadReports(examId: string, scope:string|null): Promise<SendReportRow[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("student_reports")
-    .select("id,public_token,student_name,student_key,is_active,created_at")
+    .select("id,public_token,student_name,student_key,is_active,created_at,class_name")
     .eq("exam_id", examId)
     .order("created_at", { ascending: false });
   if (error) throw new Error(`성적표 목록을 불러오지 못했습니다: ${error.message}`);
@@ -44,6 +46,7 @@ async function loadReports(examId: string): Promise<SendReportRow[]> {
     const key = (row.student_key as string | null) ?? `#${row.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if(scope && row.class_name?.trim()!==scope) continue;
     rows.push({
       id: row.id as string,
       token: row.public_token as string,
@@ -57,8 +60,14 @@ async function loadReports(examId: string): Promise<SendReportRow[]> {
 }
 
 /** 발송 대상 표를 만든다. 평문 번호는 여기서만 살아 있고 밖으로 나가지 않는다. */
-async function prepare(examId: string) {
-  const reports = await loadReports(examId);
+async function prepare(exam: OmrExam, request:Request, userId:string|null) {
+  const examId=exam.id;
+  const scope=new URL(request.url).searchParams.get("handoff");
+  if(scope!==null && (!scope || exam.examType!=="monthly" || !exam.classNames.includes(scope) ||
+    !(await getHandoffs()).get(examId)?.assignments.some(a=>a.userId===userId && a.className===scope))){
+    throw Error("인계 내역이 변경되었습니다. 시험 목록을 다시 열어 주세요.");
+  }
+  const reports = await loadReports(examId,scope);
   const keys = [...new Set(reports.map((r) => r.studentKey).filter((v): v is string => Boolean(v)))];
   const lookup = await lookupStudents(keys);
   const messages = await listExamMessages(examId).catch(() => []);
@@ -68,11 +77,11 @@ async function prepare(examId: string) {
     directoryConfigured: lookup.configured,
     messages,
   });
-  return { reports, lookup, targets };
+  return { reports, lookup, targets:scope ? targets.map(t=>({...t,className:scope})) : targets };
 }
 
 /** 발송 대상 현황 — 누구에게 보낼 수 있고, 누구는 왜 못 보내는가 */
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await authorizeApi("viewReports");
   if (auth.response) return auth.response;
   const { id } = await context.params;
@@ -81,7 +90,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const exam = await getVisibleExam(id);
     if (!exam) return NextResponse.json({ error: "시험을 찾을 수 없습니다." }, { status: 404 });
 
-    const { lookup, targets } = await prepare(id);
+    const { lookup, targets } = await prepare(exam,request,auth.user.id);
     const siteUrl = siteBaseUrl();
 
     return NextResponse.json({
@@ -171,7 +180,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if(checked.error)throw Error('발송 대상 반 정보를 확인하지 못했습니다.');
       await requireMonthlyNewsletter(exam,(checked.data??[]).map(row=>row.class_name??''));
     }
-    const { lookup, targets } = await prepare(id);
+    const { lookup, targets } = await prepare(exam,request,auth.user.id);
     const resolved = resolveSelections(selections, targets, lookup.students);
     // 이미 보낸 성적표는 화면이 고르더라도 건너뛴다 — 다시 보내려면 allowResend 로 밝혀야 한다
     const allowResend = body.allowResend === true;

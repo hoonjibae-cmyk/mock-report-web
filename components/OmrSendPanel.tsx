@@ -16,6 +16,7 @@
 // 규칙은 lib/send-mode 에 있다.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {scopedRows} from "@/lib/report-handoff";
 import Link from "next/link";
 import ExamDateEditor from "@/components/ExamDateEditor";
 import AcademyLogo from "@/components/AcademyLogo";
@@ -94,9 +95,11 @@ function ContactCell({ slot }: { slot: RecipientSlot }) {
 export default function OmrSendPanel({
   exam,
   canSend,
+  handoff,
   canEditExam = canSend,
   setupError,
 }: {
+  handoff?:string;
   exam: OmrExam | null;
   canSend: boolean;
   /** 시험일을 고칠 수 있는가 — 성적표를 만들 수 있는 권한과 같다 */
@@ -126,10 +129,10 @@ export default function OmrSendPanel({
     if (!exam) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/omr/exams/${exam.id}/messages`);
+      const res = await fetch(`/api/admin/omr/exams/${exam.id}/messages${handoff?"?handoff="+encodeURIComponent(handoff):""}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "발송 대상을 불러오지 못했습니다.");
-      setTargets(data.targets ?? []);
+      setTargets(scopedRows<SendTarget>(data.targets ?? [],handoff));
       setCounts(data.counts ?? null);
       setSetup(data.setup ?? null);
       setExamTitle(data.examTitle ?? exam.title);
@@ -140,7 +143,7 @@ export default function OmrSendPanel({
     } finally {
       setLoading(false);
     }
-  }, [exam]);
+  }, [exam,handoff]);
 
   useEffect(() => {
     void load();
@@ -224,7 +227,7 @@ export default function OmrSendPanel({
     setMessage("");
     setOutcomes(null);
     try {
-      const res = await fetch(`/api/admin/omr/exams/${exam.id}/messages`, {
+      const res = await fetch(`/api/admin/omr/exams/${exam.id}/messages${handoff?"?handoff="+encodeURIComponent(handoff):""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targets: toSend, allowResend }),
@@ -273,7 +276,7 @@ export default function OmrSendPanel({
         : "";
       const again = review.status === "approved"
         ? "다시 요청하면 기존 컨펌이 풀리고 알림톡 발송이 잠깁니다.\n" : "";
-      if (!window.confirm(warning + again + "이대로 운영진 슬랙 채널에 검토 요청을 보낼까요?")) return;
+      if (!window.confirm((handoff?"검토 요청은 이 시험의 모든 반에 적용됩니다.\n":"") + warning + again + "이대로 운영진 슬랙 채널에 검토 요청을 보낼까요?")) return;
       const data = await post({ confirmed: check.pending });
       setReview(data.review);
       setReviewNotices(data.notices ?? []);
@@ -353,7 +356,7 @@ export default function OmrSendPanel({
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <Link className="button ghost" href="/admin/omr">← 시험 목록</Link>
-          <Link className="button secondary" href={`/admin/omr/${exam.id}/comments`}>← 담임 의견</Link>
+          <Link className="button secondary" href={`/admin/omr/${exam.id}/comments${handoff?"?handoff="+encodeURIComponent(handoff):""}`}>← 담임 의견</Link>
         </div>
       </header>
 
@@ -395,6 +398,7 @@ export default function OmrSendPanel({
         </section>
       ) : null}
 
+      {handoff && <p className="status-message">발송 대상은 {handoff} 학생만 표시합니다. 검토 요청은 시험 전체에 적용됩니다.</p>}
       {/* 월말평가 — 담임 의견까지 쓴 뒤 운영진이 한 번 보고 컨펌해야 나간다 */}
       {needsReview ? (
         <section className={`panel review-gate ${review.status}`}>

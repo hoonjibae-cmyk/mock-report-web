@@ -1,6 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import ReportHandoff from "./ReportHandoff";
+import type { Candidate } from "@/lib/report-handoff";
+import type { RecordValue } from "@/lib/report-handoff-store";
 import Link from "next/link";
 import AdminTopNav, { type NavUser } from "@/components/AdminTopNav";
 import ExamTypeBadge from "@/components/ExamTypeBadge";
@@ -18,6 +21,9 @@ import {
 } from "@/lib/omr-types";
 
 interface Props {
+  records?:Record<string,RecordValue>;
+  staff?:Candidate[];
+  viewerId?:string|null;
   initialExams: OmrExam[];
   setupError: string;
   /** 좌측 하위 메뉴에서 고른 시험 유형(없으면 전체) */
@@ -30,7 +36,7 @@ interface Props {
 }
 
 export default function OmrDashboard({
-  initialExams,
+  initialExams, records={}, staff=[], viewerId,
   setupError,
   activeType,
   omrServiceReady,
@@ -189,6 +195,21 @@ export default function OmrDashboard({
     <div className="admin-shell">
       <AdminTopNav user={currentUser} />
 
+      {exams.some(e=>records[e.id]?.assignments.some(a=>a.userId===viewerId)) && (
+        <section className="panel" style={{marginBottom:20}}>
+          <h2>인계받은 월말평가</h2>
+          {exams.flatMap(e=>records[e.id]?.assignments.filter(a=>a.userId===viewerId).map(a=>{
+            const path="/admin/omr/"+e.id+"/";
+            const scope="?handoff="+encodeURIComponent(a.className);
+            return <div className="toolbar" key={e.id+a.className} style={{marginTop:10,flexWrap:"wrap"}}>
+              <strong>{e.title} · {a.className}</strong>
+              <Link prefetch={false} className="button tiny primary" href={path+"comments"+scope}>의견 이어쓰기</Link>
+              <Link prefetch={false} className="button tiny secondary" href={path+"send"+scope}>검토 요청 · 반별 발송</Link>
+              <Link className="button tiny secondary" href={path+"reports"}>시험 전체 성적표 생성</Link>
+            </div>;
+          })??[])}
+        </section>
+      )}
       {error ? <p className="form-error block">{error}</p> : null}
 
       {!omrServiceReady ? (
@@ -310,7 +331,10 @@ export default function OmrDashboard({
                         })()}
                       </span>
                     </td>
-                    <td>{exam.createdByName?.trim() || "—"}</td>
+                    <td>{exam.createdByName?.trim() || "—"}
+                      {staff.length>0 && exam.examType==="monthly" && exam.classNames.length>0 &&
+                        <ReportHandoff id={exam.id} title={exam.title} classes={exam.classNames} initial={records[exam.id]} staff={staff}/>}
+                    </td>
                     <td>{exam.createdAt ? exam.createdAt.slice(0, 10) : ""}</td>
                     <td>
                       <div className="link-actions">
