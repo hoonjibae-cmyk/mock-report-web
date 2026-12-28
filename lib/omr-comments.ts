@@ -213,6 +213,7 @@ export async function saveExamOverview(
 
 /** 담임 의견 편집 화면용 학생 행 — 같은 student_key는 최신 성적표 하나만 */
 export interface CommentStudentRow {
+  className?: string;
   reportId: string;
   studentKey: string;
   studentName: string;
@@ -247,7 +248,7 @@ export async function listCommentStudents(examId: string): Promise<CommentStuden
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("student_reports")
-    .select("id,student_key,student_name,school,report_data,teacher_comment,created_at")
+    .select("id,student_key,student_name,school,class_name,report_data,teacher_comment,created_at")
     .eq("is_active", true)
     .eq("exam_id", examId)
     .order("created_at", { ascending: false });
@@ -262,6 +263,7 @@ export async function listCommentStudents(examId: string): Promise<CommentStuden
     const reportData = isGenericReport(row.report_data) ? row.report_data : null;
     rows.push({
       reportId: row.id,
+      className: row.class_name ?? "",
       studentKey: key,
       studentName: row.student_name ?? "",
       school: row.school ?? "",

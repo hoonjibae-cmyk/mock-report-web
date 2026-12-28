@@ -1,3 +1,4 @@
+import {assignedClasses} from './report-handoff-store';
 import { fetchClassBoard, fetchAssignmentBoard } from '@/lib/student-directory';
 import { newsletterClasses, type NewsletterClass } from '@/lib/monthly-newsletter';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
@@ -61,7 +62,7 @@ export function assignedNewsletterClasses(board: Board, date: string, month: str
   return [...own.sort(byName), ...support.sort(byName)];
 }
 
-export async function newsletterScope(user: Viewer, month: string): Promise<Scope> {
+async function regularScope(user: Viewer, month: string): Promise<Scope> {
   let warning: string | undefined;
   try {
     if (await hasSupportAccess(user)) {
@@ -76,4 +77,15 @@ export async function newsletterScope(user: Viewer, month: string): Promise<Scop
   const board = await fetchClassBoard();
   if (board.error) throw Error('현재 담당 반을 확인하지 못했습니다. 잠시 후 다시 불러와 주세요.');
   return { classes: newsletterClasses(user.displayName, user.role === 'admin', board.classes), warning };
+}
+
+export async function newsletterScope(user:Viewer, month:string):Promise<Scope>{
+  const assigned=await assignedClasses(user.id,month);
+  if(!assigned.length) return regularScope(user,month);
+  let base:Scope;
+  try {base=await regularScope(user,month);}
+  catch {base={classes:[],warning:"현재 반 조회에 실패해 인계받은 반만 표시합니다."};}
+  const classes=base.classes.filter(c=>!assigned.includes(c.className));
+  for(const className of assigned) classes.push({className,teacher:user.displayName,isSupport:true});
+  return {...base,classes};
 }

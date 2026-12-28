@@ -25,6 +25,7 @@ import {
 type StudentRow = Omit<CommentStudentRow, "reportData">;
 
 interface Props {
+  handoff?: string;
   exam: OmrExam | null;
   initialOverview: OverviewComment;
   initialStudents: StudentRow[];
@@ -239,6 +240,7 @@ function KeywordChips({
 
 export default function OmrCommentsEditor({
   exam,
+  handoff,
   initialOverview,
   initialStudents,
   setupError,
@@ -577,9 +579,10 @@ export default function OmrCommentsEditor({
         <div style={{ display: "flex", gap: 8 }}>
           <Link className="button ghost" onNavigate={e => navigate(e, "/admin/omr")} href="/admin/omr">← 시험 목록</Link>
           <Link className="button secondary" onNavigate={e => navigate(e, `/admin/omr/${exam.id}/reports`)} href={`/admin/omr/${exam.id}/reports`}>← 성적표 생성</Link>
-          <Link className="button secondary" onNavigate={e => navigate(e, `/admin/omr/${exam.id}/send`)} href={`/admin/omr/${exam.id}/send`}>알림톡 발송 →</Link>
+          <Link className="button secondary" onNavigate={e => navigate(e, `/admin/omr/${exam.id}/send${handoff?"?handoff="+encodeURIComponent(handoff):""}`)} href={`/admin/omr/${exam.id}/send${handoff?"?handoff="+encodeURIComponent(handoff):""}`}>알림톡 발송 →</Link>
         </div>
       </header>
+      {handoff && <p className="status-message">인계받은 반 · {handoff} · 개별 코멘트는 이 반만 표시합니다. 총평은 시험 전체에 적용됩니다.</p>}
 
       {error ? <p className="form-error block">{error}</p> : null}
       {message ? <p className="status-message">{message}</p> : null}

@@ -1,3 +1,5 @@
+import { getHandoffs } from "@/lib/report-handoff-store";
+import { scopedRows } from "@/lib/report-handoff";
 import { notFound } from "next/navigation";
 import { getCurrentUser, hasPermission } from "@/lib/auth";
 import { getVisibleExam } from "@/lib/exam-access";
@@ -13,7 +15,7 @@ import OmrCommentsEditor from "@/components/OmrCommentsEditor";
 
 export const dynamic = "force-dynamic";
 
-export default async function OmrCommentsPage(context: { params: Promise<{ id: string }> }) {
+export default async function OmrCommentsPage(context: { searchParams: Promise<{handoff?:string|string[]}>; params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return null;
   if (!hasPermission(user, "viewReports")) return null;
@@ -29,6 +31,9 @@ export default async function OmrCommentsPage(context: { params: Promise<{ id: s
     return null;
   });
   if (!exam && !setupError) notFound();
+  const scope=(await context.searchParams).handoff;
+  if(scope!==undefined && (!scope || typeof scope!=="string" || exam?.examType!=="monthly" ||
+    !exam.classNames.includes(scope) || !(await getHandoffs()).get(id)?.assignments.some(a=>a.userId===user.id && a.className===scope))) notFound();
 
   if (exam) {
     try {
@@ -41,7 +46,7 @@ export default async function OmrCommentsPage(context: { params: Promise<{ id: s
       // 이미 쓴 시험은 저장된 방식을 그대로 지킨다 — 화면이 멋대로 바뀌면 안 된다.
       const untouched = !ov.final && ov.areaNotes.length === 0 && ov.status !== "final";
       overview = untouched ? { ...ov, style: defaultStyle } : ov;
-      students = rows.map(({ reportData: _omit, ...rest }) => rest);
+      students = scopedRows(rows,scope).map(({ reportData: _omit, ...rest }) => rest);
     } catch (error) {
       setupError = error instanceof Error ? error.message : "담임 의견을 불러오지 못했습니다.";
     }
@@ -49,6 +54,8 @@ export default async function OmrCommentsPage(context: { params: Promise<{ id: s
 
   return (
     <OmrCommentsEditor
+      key={id+":"+scope}
+      handoff={scope}
       exam={exam}
       initialOverview={overview}
       initialStudents={students}
