@@ -93,7 +93,7 @@ export function attendanceSummary(
   const classes: ClassAttendance[] = [];
   for (const className of [...new Set(classNames.map((n) => n.trim()).filter(Boolean))]) {
     const roster = rosters.get(className);
-    if (!roster) continue;
+    if (!roster?.length) continue;
 
     const absent: RosterStudent[] = [];
     for (const s of roster) {
@@ -121,4 +121,19 @@ export function attendanceSummary(
 
   classes.sort((a, b) => a.className.localeCompare(b.className, "ko"));
   return { classes, unlisted };
+}
+
+export function rosterDate(exam: {examType:string;examDate:string|null;createdAt:string}){
+  if(exam.examType!=='monthly') return undefined;
+  return exam.examDate || new Date(Date.parse(exam.createdAt)+9*3600000).toISOString().slice(0,10);
+}
+
+export function examAssignment(
+  key:string|null,
+  rosters: readonly {className:string;students:readonly (RosterStudent & {teacher?:string})[]}[],
+){
+  if (!key?.trim()) return;
+  const hits=rosters.flatMap(r=>r.students.filter(s=>s.examNumber.trim()===key.trim())
+    .map(s=>({className:r.className,teacher:s.teacher?.trim()})));
+  return hits.length===1 ? hits[0] : undefined;
 }

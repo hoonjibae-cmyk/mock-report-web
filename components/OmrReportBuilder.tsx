@@ -29,7 +29,7 @@ import {
   listeningRangeLabel,
   type ListeningMode,
 } from "@/lib/listening";
-import { attendanceSummary } from "@/lib/attendance";
+import { attendanceSummary, rosterDate, examAssignment } from "@/lib/attendance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AcademyLogo from "@/components/AcademyLogo";
@@ -70,7 +70,7 @@ interface Props {
   canExport: boolean;
   canEditClasses?:boolean;
   /** 반별 재원생 명단(학생 관리 프로그램) — 반 인원 대비 응시 현황에 쓴다 */
-  rosters?: Array<{ className: string; students: Array<{ examNumber: string; name: string }> }>;
+  rosters?: Array<{ className: string; students: Array<{ examNumber: string; name: string; teacher?:string }> }>;
   rosterError?: string | null;
 }
 
@@ -167,6 +167,7 @@ export default function OmrReportBuilder({
    */
   function mergeDraft(current: Draft, info: DirectoryInfo, scan: OmrScan, overwrite = false): Draft {
     const pick = (mine: string, theirs: string) => (overwrite ? theirs || mine : mine.trim() || theirs);
+    const assignment = exam?.examType==='monthly' ? examAssignment(scanKey(scan),rosters) : undefined;
     const grade = placementGrade(info.grade, info.schoolLevel ?? "");
     return {
       ...current,
@@ -175,9 +176,9 @@ export default function OmrReportBuilder({
       name: pick(current.name, info.name),
       school: pick(current.school, [info.school, info.grade].filter(Boolean).join(" ")),
       phone: pick(current.phone, info.parentPhone),
-      // 담임·반은 학생 관리 프로그램이 원본이다. 성적표에 같이 남겨 담임이 제 반을 찾는다.
-      teacher: pick(current.teacher, info.teacher ?? ""),
-      className: pick(current.className, info.className ?? ""),
+      // 월말평가에서는 기준일에 수험번호가 한 번만 일치하는 배정을 우선한다.
+      teacher: pick(current.teacher, assignment?.teacher || info.teacher || ""),
+      className: pick(current.className, assignment?.className || info.className || ""),
     };
   }
 
@@ -1116,7 +1117,7 @@ export default function OmrReportBuilder({
                 <div className="attendance-box-head">
                   <strong>반 인원 · 응시 현황</strong>
                   <span className="subtle">
-                    반 전체 인원은 학생 관리 프로그램의 지금 재원생 기준 · 검수 완료 답안지가 있으면 응시
+                    {exam.examType==='monthly' ? (exam.examDate?'시험일 ':'시험일 미등록 · 생성일 ')+rosterDate(exam)+' 명단 기준' : '현재 재원생 기준'} · 검수 완료 답안지 {reviewed.length}건
                   </span>
                 </div>
                 {rosterError ? (
@@ -1124,7 +1125,7 @@ export default function OmrReportBuilder({
                 ) : exam.classNames.length === 0 ? (
                   <p className="subtle">이 시험은 만들 때 반을 고르지 않아 반 인원과 견줄 수 없습니다.</p>
                 ) : attendance.classes.length === 0 ? (
-                  <p className="subtle">반 명단이 비어 있습니다.</p>
+                  <p className="subtle">{exam.classNames.join(', ')} 명단이 없어 전체 인원과 미응시 여부를 확인할 수 없습니다.</p>
                 ) : (
                   <div className="table-scroll">
                     <table className="admin-table attendance-table">
@@ -1160,9 +1161,12 @@ export default function OmrReportBuilder({
                     </table>
                   </div>
                 )}
+                {!rosterError && attendance.classes.length>0 && exam.classNames.filter(n=>!attendance.classes.some(c=>c.className===n.trim())).map(n=>(
+                  <p key={n} className="subtle">{n} 명단이 없어 미응시 여부를 확인할 수 없습니다.</p>
+                ))}
                 {!rosterError && attendance.unlisted.length > 0 ? (
                   <p className="subtle attendance-unlisted">
-                    명단에 없는 응시자 {attendance.unlisted.length}명: <strong>{attendance.unlisted.join(", ")}</strong> — 반을
+                    확인된 명단과 일치하지 않는 응시자 {attendance.unlisted.length}명: <strong>{attendance.unlisted.join(", ")}</strong> — 반을
                     옮겼거나 퇴원 처리된 학생, 또는 시험에 고른 반이 아닌 학생일 수 있습니다.
                   </p>
                 ) : null}

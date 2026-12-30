@@ -62,7 +62,7 @@ export function newsletterPrintSections(value:MonthlyNewsletter){return newslett
  for(const line of section.text.split('\n')){for(let start=0;start<Math.max(1,line.length);start+=80){const part=line.slice(start,start+80);if(chunk.length+part.length>650||chunk.split('\n').length>=12){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);return chunks.map((text,i)=>({...section,title:section.title+(i?' (계속)':''),text}));
  });}
-export type NewsletterClass = {className: string; teacher: string; isSupport?: boolean};
+export type NewsletterClass = {className: string; teacher: string; isExamClass?: boolean; isSupport?: boolean};
 
 export function newsletterClassGroups(classes: NewsletterClass[]) {
  const grouped = new Map<string, NewsletterClass[]>();
@@ -101,4 +101,45 @@ export function applyNewsletterChanges(store:NewsletterStore,allowed:Array<{clas
   classes[name]={draft,published:draft,updatedAt:now};
  }
  return {classes};
+}
+
+/** A single original class is unambiguous even after a student transfers.
+ * For mixed exams, never display another class's notice by guessing. */
+export function examNoticeClass(classes: readonly string[], studentClass: string) {
+ const names = [...new Set(classes.map(n => n.trim()).filter(Boolean))];
+ const name = studentClass.trim();
+ if (!names.length || names.includes(name)) return name;
+ return names.length === 1 ? names[0] : '';
+}
+
+type ExamRow = {
+ id: string; class_names: unknown; created_by_username: string|null;
+ created_by_name: string|null; exam_date: string|null; created_at: string;
+};
+export function originalNoticeClasses(
+ exams: ExamRow[], month: string, viewer: {role:string; username?:string; displayName:string},
+ existing: NewsletterStore, current: Set<string>, transferred: (id:string,name:string)=>boolean
+): NewsletterClass[] {
+ const candidates = new Map<string,NewsletterClass>();
+ const blocked = new Set(current);
+ for (const e of exams) {
+  if (monthKey(e.exam_date ?? e.created_at) !== month || !Array.isArray(e.class_names)) continue;
+  for (const raw of e.class_names) {
+   if (typeof raw !== 'string' || !raw.trim()) continue;
+   const className = raw.trim();
+   const entry = existing.classes?.[className];
+   const teacher = entry?.draft?.teacher || e.created_by_name?.trim();
+   // One shared entry per month/name. Never extend access to another owner's data.
+   if (!teacher || (viewer.role !== 'admin' && (
+     !viewer.username || e.created_by_username !== viewer.username ||
+     e.created_by_name !== viewer.displayName || transferred(e.id,className) ||
+     [entry?.draft,entry?.published].some(v=>v && v.teacher !== viewer.displayName)
+   ))) {
+    blocked.add(className);
+    continue;
+   }
+   candidates.set(className,{className,teacher,isExamClass:true});
+  }
+ }
+ return [...candidates.values()].filter(c=>!blocked.has(c.className));
 }

@@ -1,3 +1,4 @@
+import {rosterDate} from "@/lib/attendance";
 import { notFound } from "next/navigation";
 import { getCurrentUser, hasPermission } from "@/lib/auth";
 import { getVisibleExam } from "@/lib/exam-access";
@@ -17,8 +18,8 @@ export default async function OmrReportsPage(context: { params: Promise<{ id: st
 
   let scans: OmrScan[] = [];
   let setupError = "";
-  // 반 인원 대비 응시 현황 — 담임이 시험을 만들 때 고른 반의 지금 재원생 명단
-  let rosters: Array<{ className: string; students: Array<{ examNumber: string; name: string }> }> = [];
+  // 반 인원 대비 응시 현황 — 담임이 시험을 만들 때 고른 반의 기준일 재원생 명단
+  let rosters: Array<{ className: string; students: Array<{ examNumber: string; name: string; teacher?:string }> }> = [];
   let rosterError: string | null = null;
   const exam = await getVisibleExam(id).catch((error) => {
     setupError = error instanceof Error ? error.message : "Supabase 연결 설정을 확인해 주세요.";
@@ -30,7 +31,7 @@ export default async function OmrReportsPage(context: { params: Promise<{ id: st
     try {
       scans = await listScans(id);
       if (exam.classNames.length > 0) {
-        const roster = await fetchClassRosters(exam.classNames);
+        const roster = await fetchClassRosters(exam.classNames,rosterDate(exam));
         rosterError = roster.error ?? null;
         rosters = [...roster.rosters.entries()].map(([className, students]) => ({ className, students }));
       }

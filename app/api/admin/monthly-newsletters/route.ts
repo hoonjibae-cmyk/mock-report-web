@@ -7,7 +7,8 @@ import {readMonthlyNewsletters} from '@/lib/monthly-newsletter-store';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 async function context(user:CurrentUser,month:string){
  newsletterKey(month);
- const scope=await newsletterScope(user,month);
+ const current=await readMonthlyNewsletters(month);
+ const scope=await newsletterScope(user,month,current.value);
  let previous:NewsletterStore={classes:{}};try{previous=(await readMonthlyNewsletters(previousMonth(month))).value;}catch{/* Prior criteria are optional; never prevent this month's notice. */}
  // 담임의 다른 반에만 기록된 지난달 선발 기준은 담당 교사에게 공유하지 않는다.
  if(scope.classes.some(c=>c.isSupport)){
@@ -15,7 +16,7 @@ async function context(user:CurrentUser,month:string){
   previous={classes:Object.fromEntries(Object.entries(previous.classes??{}).filter(([name,e])=>
    allowed.has(name)||e.published?.teacher===user.displayName))};
  }
- return {...scope,previous,...await readMonthlyNewsletters(month)};
+ return {...scope,previous,...current};
 }
 function response(data:Awaited<ReturnType<typeof context>>){const allowed=new Set(data.classes.map(c=>c.className));return {classes:data.classes,warning:data.warning,entries:Object.fromEntries(Object.entries(data.value.classes??{}).filter(([name])=>allowed.has(name))),previousCriteria:Object.fromEntries(data.classes.map(c=>[c.teacher,previousAwardCriteria(data.previous,c.teacher)])),revision:data.revision};}
 export async function GET(req:Request){const auth=await authorizeApi('viewReports');if(auth.response)return auth.response;try{return Response.json(response(await context(auth.user,new URL(req.url).searchParams.get('month')??'')),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'조회 실패'},{status:400});}}

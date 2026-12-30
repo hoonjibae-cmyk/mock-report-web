@@ -1,11 +1,11 @@
-import {assignedClasses} from './report-handoff-store';
+import {assignedClasses,getHandoffs} from './report-handoff-store';
 import { fetchClassBoard, fetchAssignmentBoard } from '@/lib/student-directory';
-import { newsletterClasses, type NewsletterClass } from '@/lib/monthly-newsletter';
+import { originalNoticeClasses, nextMonth, type NewsletterStore, newsletterClasses, type NewsletterClass } from '@/lib/monthly-newsletter';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import type { CurrentUser } from '@/lib/auth';
 
-type Viewer = Pick<CurrentUser, 'id' | 'role' | 'displayName'>;
-type Scope = { classes: NewsletterClass[]; warning?: string };
+type Viewer = Pick<CurrentUser, 'id' | 'role' | 'displayName'> & {username?:string};
+type Scope = { current?:Set<string>; classes: NewsletterClass[]; warning?: string };
 
 // 담당 반 추가는 월말 안내문 전용이다. 로그인한 인사 연동 계정과 실제 담당 배정을 모두 확인한다.
 const supportTeacher = { employee: 'E082', name: '김신혜' };
@@ -67,8 +67,9 @@ async function regularScope(user: Viewer, month: string): Promise<Scope> {
   try {
     if (await hasSupportAccess(user)) {
       const date = newsletterBoardDate(month);
-      const board = await fetchAssignmentBoard(date);
-      return { classes: assignedNewsletterClasses(board, date, month) };
+      const board: Board = await fetchAssignmentBoard(date);
+      return { classes: assignedNewsletterClasses(board, date, month),
+        current:new Set(board.teachers?.flatMap(t=>t.classes.map(c=>c.value?.trim()||''))) };
     }
   } catch {
     // 보조 연동 장애 시 기본 담임 반만 허용한다. 저장 시에도 같은 기준으로 다시 조회한다.
@@ -76,16 +77,35 @@ async function regularScope(user: Viewer, month: string): Promise<Scope> {
   }
   const board = await fetchClassBoard();
   if (board.error) throw Error('현재 담당 반을 확인하지 못했습니다. 잠시 후 다시 불러와 주세요.');
-  return { classes: newsletterClasses(user.displayName, user.role === 'admin', board.classes), warning };
+  return { current:new Set(board.classes.map(c=>c.className.trim())), classes: newsletterClasses(user.displayName, user.role === 'admin', board.classes), warning };
 }
 
-export async function newsletterScope(user:Viewer, month:string):Promise<Scope>{
+export async function newsletterScope(user:Viewer, month:string, store:NewsletterStore={classes:{}}):Promise<Scope>{
   const assigned=await assignedClasses(user.id,month);
-  if(!assigned.length) return regularScope(user,month);
-  let base:Scope;
-  try {base=await regularScope(user,month);}
-  catch {base={classes:[],warning:"현재 반 조회에 실패해 인계받은 반만 표시합니다."};}
+  let base: Scope;
+  try { base=await regularScope(user,month); }
+  catch (error) {
+    if (!assigned.length) throw error;
+    base={classes:[],warning:"현재 반 조회에 실패해 인계받은 반만 표시합니다."};
+  }
   const classes=base.classes.filter(c=>!assigned.includes(c.className));
   for(const className of assigned) classes.push({className,teacher:user.displayName,isSupport:true});
-  return {...base,classes};
+  if (base.current && !base.warning) {
+    try {
+      // Match monthKey's KST fallback for undated exams.
+      const start=month+'-01', end=nextMonth(month)+'-01';
+      const {data,error}=await getSupabaseAdmin().from('exams')
+        .select('id,class_names,created_by_username,created_by_name,exam_date,created_at')
+        .eq('exam_type','monthly')
+        .or(`and(exam_date.gte.${start},exam_date.lt.${end}),and(exam_date.is.null,created_at.gte.${start}T00:00:00+09:00,created_at.lt.${end}T00:00:00+09:00)`);
+      if (error) throw error;
+      const records=await getHandoffs();
+      classes.push(...originalNoticeClasses(data??[],month,user,store,
+        new Set([...base.current,...classes.map(c=>c.className)]),
+        (id,name)=>!!records.get(id)?.assignments.some(a=>a.className===name)));
+    } catch {
+      base.warning='시험 당시 반을 불러오지 못했습니다. 다시 불러와 주세요.';
+    }
+  }
+  return {classes,warning:base.warning};
 }
