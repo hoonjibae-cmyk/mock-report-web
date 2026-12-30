@@ -6,7 +6,7 @@ import AcademyLogo from "@/components/AcademyLogo";
 import { formatWhen, type ExamReview, type ReviewEdit } from "@/lib/review";
 import { EXAM_TYPE_LABELS, type OmrExam } from "@/lib/omr-types";
 import type { ReviewStudentRow } from "@/lib/reports";
-import type { ClassAttendance } from "@/lib/attendance";
+import { rosterDate, type ClassAttendance } from "@/lib/attendance";
 import { diffChars } from "@/lib/text-diff";
 
 interface Props {
@@ -20,6 +20,7 @@ interface Props {
   /** 성적표는 있는데 어느 반 명단에도 없는 학생 */
   attendanceUnlisted?: string[];
   /** 명단을 못 가져온 까닭 — 있으면 표 대신 이 문장을 보인다 */
+  missingRosters?: string[];
   attendanceError?: string | null;
 }
 
@@ -141,6 +142,7 @@ export default function ReviewPanel({
   canApprove,
   attendance = [],
   attendanceUnlisted = [],
+  missingRosters = [],
   attendanceError = null,
 }: Props) {
   const [review, setReview] = useState<ExamReview>(exam.review);
@@ -294,7 +296,7 @@ export default function ReviewPanel({
       </section>
 
       {/* 반 인원 대 응시 인원 — 성적표만 봐서는 "아예 안 본 학생"이 보이지 않는다.
-          학생 관리 프로그램의 재원생 명단(검수하는 지금 기준)과 맞춰 보여 준다. */}
+          학생 관리 프로그램의 재원생 명단(월말평가는 시험일 기준)과 맞춰 보여 준다. */}
       <section className="panel">
         <div className="section-heading">
           <div>
@@ -302,10 +304,12 @@ export default function ReviewPanel({
             <h2>시험을 아예 보지 않은 학생이 있는지 확인해 주세요</h2>
           </div>
         </div>
+        <p className="subtle">{exam.examType==='monthly' ? (exam.examDate?'시험일 ':'시험일 미등록 · 생성일 ')+rosterDate(exam)+' 명단 기준' : '현재 재원생 기준'} · 성적표 {students.length}건</p>
+        {!attendanceError && missingRosters.length>0 && <p className="subtle">{missingRosters.join(', ')} 명단이 없어 전체 인원과 미응시 여부를 확인할 수 없습니다.</p>}
         {attendanceError ? (
           <p className="subtle">반 명단을 확인하지 못했습니다 — {attendanceError}</p>
         ) : attendance.length === 0 ? (
-          <p className="subtle">반 명단과 맞춰 볼 성적표가 없습니다.</p>
+          null
         ) : (
           <div className="table-scroll">
             <table className="admin-table attendance-table">
@@ -343,7 +347,7 @@ export default function ReviewPanel({
         )}
         {!attendanceError && attendanceUnlisted.length > 0 ? (
           <p className="subtle attendance-unlisted">
-            명단에 없는 응시자 {attendanceUnlisted.length}명: <strong>{attendanceUnlisted.join(", ")}</strong> — 반을
+            확인된 명단과 일치하지 않는 응시자 {attendanceUnlisted.length}명: <strong>{attendanceUnlisted.join(", ")}</strong> — 반을
             옮겼거나 퇴원 처리된 학생, 또는 시험에 고른 반이 아닌 학생일 수 있습니다.
           </p>
         ) : null}
@@ -352,7 +356,7 @@ export default function ReviewPanel({
             {exam.classNames.length > 0
               ? "담임 선생님이 시험을 만들 때 고른 반 기준이며, "
               : "이 시험은 만들 때 반을 고르지 않아 성적표에 적힌 반 기준이며, "}
-            반 전체 인원은 학생 관리 프로그램의 지금 재원생 수입니다. 성적표가 없는 학생을 미응시로 봅니다.
+            성적표가 없는 학생을 미응시로 봅니다.
           </p>
         ) : null}
       </section>

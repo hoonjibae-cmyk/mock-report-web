@@ -141,3 +141,25 @@ test("미응시·명단 밖 이름은 이름순", () => {
   assert.deepEqual(out.classes[0].absent.map((s) => s.name), ["강여울", "최지우"]);
   assert.deepEqual(out.unlisted, ["강서연", "최민준"]);
 });
+
+import {rosterDate,examAssignment} from '../lib/attendance';
+test('기준일 명단이 비었으면 전원 응시나 명단 외로 분류하지 않는다',()=>{
+ const summary=attendanceSummary([taker('가','A','01')],rosters({A:[]}),['A']);
+ assert.deepEqual(summary,{classes:[],unlisted:[]});
+});
+test('전반 후에도 11명 중 10명은 시험일 반에서 일치하고 1명이 남는다',()=>{
+ const students=Array.from({length:11},(_,i)=>({examNumber:String(i+1),name:'학생'+i,teacher:'교사'}));
+ const reviewed=students.slice(0,10).map(s=>taker(s.name,'B',s.examNumber));
+ const summary=attendanceSummary(reviewed,rosters({A:students}),['A']);
+ assert.equal(summary.classes[0].total,11);
+ assert.equal(summary.classes[0].present,10);
+ assert.equal(summary.classes[0].absent.length,1);
+ assert.deepEqual(summary.unlisted,[]);
+ const group={className:'A',students};
+ assert.equal(examAssignment('1',[group])?.className,'A');
+ assert.equal(examAssignment('1',[group,{...group,className:'B'}]),undefined);
+ const exam={examType:'monthly',examDate:'2026-12-22',createdAt:'2026-12-20T16:00:00Z'};
+ assert.equal(rosterDate(exam),'2026-12-22');
+ assert.equal(rosterDate({...exam,examDate:null}),'2026-12-21');
+ assert.equal(rosterDate({...exam,examType:'mock'}),undefined);
+});

@@ -247,7 +247,7 @@ export interface RosterResult {
  * 실패해도 예외를 던지지 않는다. 검수 화면은 명단 없이도 열려야 하고, 못 가져온
  * 것은 화면에 "확인하지 못했습니다"로 보이면 된다. 규약은 docs/STUDENT_CARD_API.md.
  */
-export async function fetchClassRosters(classNames: string[]): Promise<RosterResult> {
+export async function fetchClassRosters(classNames: string[], asOf?:string): Promise<RosterResult> {
   const names = [...new Set(classNames.map((n) => String(n ?? "").trim()).filter(Boolean))];
   const empty: RosterResult = { configured: directoryConfigured(), rosters: new Map() };
   if (!empty.configured) return { ...empty, error: "학생 관리 프로그램 연동(STUDENT_API_URL)이 설정되어 있지 않습니다." };
@@ -261,7 +261,7 @@ export async function fetchClassRosters(classNames: string[]): Promise<RosterRes
     const res = await fetch(`${base()}/api/students/roster`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ classNames: names }),
+      body: JSON.stringify({ classNames: names, asOf }),
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 401 || res.status === 403) {
@@ -270,9 +270,11 @@ export async function fetchClassRosters(classNames: string[]): Promise<RosterRes
     if (res.status === 404) {
       return { ...empty, error: "학생 관리 프로그램에 반 명단 API(/api/students/roster)가 아직 없습니다. Student-Card v1.65.0 이상이 필요합니다." };
     }
+    if (res.status===422 && asOf) return {...empty,error:asOf+" 명단이 저장되지 않아 전체 인원과 미응시 여부를 확인할 수 없습니다."};
     if (!res.ok) return { ...empty, error: `반 명단을 불러오지 못했습니다(${res.status}).` };
 
-    const data = (await res.json()) as { classes?: unknown };
+    const data = (await res.json()) as { classes?: unknown; asOf?:string };
+    if(asOf && data.asOf!==asOf) return {...empty,error:asOf+" 기준 명단을 확인할 수 없습니다."};
     const list = Array.isArray(data.classes) ? data.classes : [];
     const rosters: RosterResult["rosters"] = new Map();
     for (const raw of list) {
