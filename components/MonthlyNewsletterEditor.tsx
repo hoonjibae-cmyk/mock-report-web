@@ -59,7 +59,7 @@ export default function MonthlyNewsletterEditor({initialMonth,canEdit}:{initialM
          const names=selected.filter(n=>group.some(item=>item.className===n));
          choose(group,[...names,c.className]);
         }}/>
-        <span>{c.className}<small>{!hasSupport&&c.teacher+' · '}{data.entries[c.className]?.draft.enabled===false?'안내문 제외':data.entries[c.className]?'저장됨':'미작성'}</small></span>
+        <span>{c.className}<small>{c.isExamClass && '시험 당시 반 · '}{!hasSupport&&c.teacher+' · '}{data.entries[c.className]?.draft.enabled===false?'안내문 제외':data.entries[c.className]?'저장됨':'미작성'}</small></span>
        </label>)}
       </div>
      </div>;
